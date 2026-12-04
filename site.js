@@ -1,286 +1,274 @@
+"use strict";
+// Nabra site. Two demos built on real recordings; nothing is synthesized.
+// A/B: two time-aligned files play together, a gain crossfade switches between them.
+// Hearing guard: WebAudio limiter (ratio 20, knee 0, attack 1 ms) then a hard clamp.
 (function () {
-  'use strict';
-  var root = document.documentElement, body = document.body;
-  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var $ = function (s) { return document.querySelector(s); };
+  const $ = (s, r = document) => r.querySelector(s);
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ar = s => String(s).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[d]).replace(".", "٫");
+  const mmss = t => { t = Math.max(0, Math.floor(t)); return ar(String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0")); };
+  const tHtml = (a, b) => '<bdi dir="ltr">' + mmss(a) + '</bdi> / <bdi dir="ltr">' + mmss(b) + "</bdi>";
+  const dbHtml = db => '<bdi dir="ltr">' + (db <= -90 ? "−∞" : (db < 0 ? "−" : db > 0 ? "+" : "") + ar(Math.abs(db).toFixed(1))) + "</bdi> ديسيبل";
+  const toDb = v => 20 * Math.log10(Math.max(v, 1e-6));
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-  var PRESETS = {
-    pod:   { c: '#ff8a5b', iso: 0.6,  cap: 0.55, line: 'صوت دافئ وقريب، مثل الاستوديو' },
-    crisp: { c: '#4f8cff', iso: 0.8,  cap: 0.5,  line: 'واضح وحاد، كل كلمة توصل' },
-    lux:   { c: '#a77bf3', iso: 0.7,  cap: 0.65, line: 'عميق وثقيل، له حضور' },
-    soft:  { c: '#4fd1c5', iso: 0.55, cap: 0.35, line: 'هادي ومريح، بدون حدّة' },
-    nat:   { c: '#3fbf7f', iso: 0.45, cap: 0.8,  line: 'صوتك نفسه، بس نظيف' }
-  };
-  var S = { iso: 0.6, cap: 0.55, vol: 0.3, muted: false, byp: false, lim: true };
-
-  /* ---------- helpers ---------- */
-  function hash(n) { var x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }
-  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
-  function capLevel() { return Math.pow(10, (-18 + 16 * S.cap) / 20); } // linear 0.125..0.79
-  function effIso() { return S.byp ? 0 : S.iso; }
-
-  function makeLed(el, n) {
-    var segs = [];
-    for (var i = 0; i < n; i++) { var s = document.createElement('s'); el.appendChild(s); segs.push(s); }
-    return segs;
+  // ---- loading and decoding (no gesture needed: offline context) ----------------------------
+  const cache = {};
+  function load(url) {
+    if (!cache[url]) {
+      cache[url] = fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+        .then(b => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 48000).decodeAudioData(b));
+    }
+    return cache[url];
   }
-  function setLed(segs, level, gr) { // level 0..1
-    var n = segs.length, on = Math.round(level * n);
-    for (var i = 0; i < n; i++) {
-      var s = segs[i], lit = gr ? i < on : i < on;
-      s.className = lit ? 'on' + (i >= n - 2 ? ' r' : i >= n - 4 ? ' y' : '') : '';
+  function lazy(el, fn) {
+    if (!("IntersectionObserver" in window)) { fn(); return; }
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); fn(); } }, { rootMargin: "400px" });
+    io.observe(el);
+  }
+
+  // ---- canvas helpers ------------------------------------------------------------------------
+  function fit(cv) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    return { w, h, dpr };
+  }
+  // min/max per drawn column, from the decoded samples
+  function peaks(data, cols) {
+    const out = new Float32Array(cols * 2), step = data.length / cols;
+    for (let c = 0; c < cols; c++) {
+      let lo = 1, hi = -1;
+      const a = Math.floor(c * step), b = Math.max(a + 1, Math.floor((c + 1) * step));
+      for (let i = a; i < b && i < data.length; i++) { const v = data[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      out[c * 2] = lo; out[c * 2 + 1] = hi;
+    }
+    return out;
+  }
+  function bars(ctx, pk, w, h, color, from, to, gain, bw, gap) {
+    ctx.fillStyle = color;
+    const mid = h / 2, n = pk.length / 2, step = bw + gap;
+    for (let x = from; x < to; x += step) {
+      const c = Math.min(n - 1, Math.floor((x / w) * n));
+      let lo = pk[c * 2] * gain, hi = pk[c * 2 + 1] * gain;
+      const top = mid - hi * mid, bot = mid - lo * mid;
+      ctx.fillRect(x, top, bw, Math.max(1, bot - top));
     }
   }
-  var isoLed = makeLed($('#f-iso .led'), 10), grLed = makeLed($('#f-cap .led'), 10);
 
-  /* ---------- sliders (mouse, touch, keyboard) ---------- */
-  function bindFader(el, key, onChange) {
-    function set(v) {
-      v = clamp(v, 0, 1); S[key] = v;
-      el.style.setProperty('--v', v);
-      el.setAttribute('aria-valuenow', Math.round(v * 100));
-      onChange(v);
+  // ======================= A/B =============================================================
+  const ab = (() => {
+    const cv = $("#ab-wave"), box = $("#ab-wave-box");
+    if (!cv || !AC) return;
+    const btnPlay = $("#ab-play"), bB = $("#ab-before"), bA = $("#ab-after"), timeEl = $("#ab-time"), msg = $("#ab-msg");
+    const S = { buf: {}, which: "before", ready: false, playing: false, off: 0, t0: 0, ctx: null, src: null, g: null, raf: 0, pk: {}, pkW: 0 };
+    const px = { bw: 2, gap: 1 };
+
+    Promise.all([load("sounds/before.mp3"), load("sounds/after.mp3")]).then(([b, a]) => {
+      S.buf = { before: b, after: a }; S.ready = true; S.dur = Math.min(b.duration, a.duration);
+      draw();
+    }).catch(() => { msg.textContent = "ما قدرت أحمّل المقطع. حدّث الصفحة وجرّب مرة ثانية."; });
+
+    const pos = () => S.playing ? ((S.ctx.currentTime - S.t0) % S.dur) : S.off;
+
+    function draw() {
+      const { w, h, dpr } = fit(cv), ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, w, h);
+      const ink = css("--ink"), faint = css("--faint"), acc = css("--acc");
+      ctx.fillStyle = css("--hair"); ctx.fillRect(0, Math.floor(h / 2), w, 1);
+      if (!S.ready) return;
+      const cols = Math.floor(w / ((px.bw + px.gap) * dpr));
+      if (S.pkW !== w) { S.pk = { before: peaks(S.buf.before.getChannelData(0), cols), after: peaks(S.buf.after.getChannelData(0), cols) }; S.pkW = w; }
+      const bw = px.bw * dpr, gap = px.gap * dpr;
+      const pk = S.pk[S.which], p = pos() / S.dur, split = Math.round(p * w);
+      bars(ctx, pk, w, h, faint, 0, w, 0.92, bw, gap);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, split, h); ctx.clip();
+      bars(ctx, pk, w, h, S.which === "after" ? acc : ink, 0, w, 0.92, bw, gap);
+      ctx.restore();
+      ctx.fillStyle = ink; ctx.fillRect(Math.min(w - dpr, split), 0, dpr, h);
+      cv.setAttribute("aria-valuenow", String(Math.round(p * 100)));
+      timeEl.innerHTML = tHtml(pos(), S.dur || 0);
     }
-    function fromY(e) {
-      var r = el.querySelector('.rail').getBoundingClientRect();
-      set(1 - (e.clientY - r.top) / r.height);
+
+    function tick() { draw(); if (S.playing) S.raf = requestAnimationFrame(tick); }
+
+    function start(offset) {
+      stopSources();
+      if (!S.ctx) {
+        S.ctx = new AC();
+        const m = S.ctx.createGain(); m.gain.value = 0.85; m.connect(S.ctx.destination);
+        S.g = { before: S.ctx.createGain(), after: S.ctx.createGain() };
+        S.g.before.connect(m); S.g.after.connect(m);
+      }
+      if (S.ctx.state === "suspended") S.ctx.resume();
+      S.g.before.gain.value = S.which === "before" ? 1 : 0;
+      S.g.after.gain.value = S.which === "after" ? 1 : 0;
+      S.src = ["before", "after"].map(k => {
+        const s = S.ctx.createBufferSource(); s.buffer = S.buf[k]; s.loop = true; s.loopEnd = S.dur;
+        s.connect(S.g[k]); s.start(0, offset); return s;
+      });
+      S.t0 = S.ctx.currentTime - offset;
     }
-    el.addEventListener('pointerdown', function (e) { el.setPointerCapture(e.pointerId); fromY(e); e.preventDefault(); });
-    el.addEventListener('pointermove', function (e) { if (el.hasPointerCapture(e.pointerId)) fromY(e); });
-    el.addEventListener('keydown', function (e) {
-      var d = { ArrowUp: .05, ArrowRight: .05, ArrowDown: -.05, ArrowLeft: -.05, PageUp: .1, PageDown: -.1 }[e.key];
-      if (e.key === 'Home') set(0); else if (e.key === 'End') set(1); else if (d) set(S[key] + d); else return;
-      e.preventDefault();
+    function stopSources() { if (S.src) { S.src.forEach(s => { try { s.stop(); } catch (e) {} }); S.src = null; } }
+
+    function setPlaying(on) {
+      if (!S.ready) return;
+      if (on) { start(S.off); S.playing = true; cancelAnimationFrame(S.raf); tick(); }
+      else { S.off = pos(); S.playing = false; stopSources(); cancelAnimationFrame(S.raf); draw(); }
+      btnPlay.setAttribute("aria-pressed", String(on));
+      btnPlay.setAttribute("aria-label", on ? "أوقف" : "شغّل");
+    }
+    function pick(which) {
+      if (S.which === which) return;
+      S.which = which;
+      bB.setAttribute("aria-pressed", String(which === "before"));
+      bA.setAttribute("aria-pressed", String(which === "after"));
+      if (S.playing) { // crossfade on the same clock: playback never restarts
+        const t = S.ctx.currentTime, k = 0.012;
+        S.g.before.gain.setTargetAtTime(which === "before" ? 1 : 0, t, k);
+        S.g.after.gain.setTargetAtTime(which === "after" ? 1 : 0, t, k);
+      } else draw();
+    }
+    function seek(frac) {
+      frac = Math.max(0, Math.min(0.999, frac));
+      S.off = frac * S.dur;
+      if (S.playing) start(S.off); else draw();
+    }
+
+    btnPlay.addEventListener("click", () => setPlaying(!S.playing));
+    bB.addEventListener("click", () => pick("before"));
+    bA.addEventListener("click", () => pick("after"));
+    cv.addEventListener("pointerdown", e => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width); });
+    cv.addEventListener("keydown", e => {
+      const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      if (d) { e.preventDefault(); seek((pos() + d * 1) / S.dur); }
+      else if (e.key === " " ) { e.preventDefault(); setPlaying(!S.playing); }
     });
-    el.set = set; return set;
-  }
+    window.addEventListener("resize", () => { S.pkW = 0; draw(); });
+    draw();
+    return S;
+  })();
 
-  var setIso = bindFader($('#f-iso'), 'iso', function (v) { applyIso(); setLed(isoLed, v); redraw(); });
-  var setCap = bindFader($('#f-cap'), 'cap', function () { applyCap(); redraw(); });
+  // ======================= hearing guard ==================================================
+  (() => {
+    const cv = $("#gd-wave");
+    if (!cv || !AC) return;
+    const ceilEl = $("#gd-ceil"), volEl = $("#gd-vol"), offEl = $("#gd-off");
+    const ceilV = $("#gd-ceil-v"), volV = $("#gd-vol-v"), inEl = $("#gd-in"), outEl = $("#gd-out");
+    const clipBtns = Array.from(document.querySelectorAll("[data-clip]"));
+    const URLS = { explosion: "sounds/explosion.mp3", gunshot: "sounds/gunshot.mp3", scream: "sounds/scream.mp3" };
+    const S = { clip: "explosion", buf: {}, ctx: null, play: null, raf: 0, out: null, tok: 0, t0: 0, pk: null, pkO: null, pkW: 0 };
 
-  var knob = $('#k-vol');
-  function setVol(v) {
-    S.vol = clamp(v, 0, 1);
-    knob.style.setProperty('--r', (-135 + S.vol * 270) + 'deg');
-    knob.setAttribute('aria-valuenow', Math.round(S.vol * 100));
-    applyMaster();
-  }
-  var ky = null, kv = 0;
-  knob.addEventListener('pointerdown', function (e) { knob.setPointerCapture(e.pointerId); ky = e.clientY; kv = S.vol; e.preventDefault(); });
-  knob.addEventListener('pointermove', function (e) { if (ky !== null) setVol(kv + (ky - e.clientY) / 120); });
-  knob.addEventListener('pointerup', function () { ky = null; });
-  knob.addEventListener('pointercancel', function () { ky = null; });
-  knob.addEventListener('keydown', function (e) {
-    var d = { ArrowUp: .05, ArrowRight: .05, ArrowDown: -.05, ArrowLeft: -.05 }[e.key];
-    if (!d) return; setVol(S.vol + d); e.preventDefault();
-  });
-
-  /* ---------- page effects ---------- */
-  function applyIso() { root.style.setProperty('--grain', (0.04 + 0.36 * (1 - effIso())).toFixed(3)); }
-  function applyCap() { if (limiter && ctx) limiter.threshold.value = 20 * Math.log10(capLevel()); }
-  function applyMaster() { if (master) master.gain.value = S.muted ? 0 : 0.01 + S.vol * 0.3; }
-
-  var pads = [].slice.call(document.querySelectorAll('.pad'));
-  function pickPreset(id, quiet) {
-    var p = PRESETS[id];
-    pads.forEach(function (b) { b.classList.toggle('on', b.dataset.p === id); b.setAttribute('aria-pressed', b.dataset.p === id); });
-    root.style.setProperty('--acc', p.c);
-    root.style.setProperty('--tint', p.c + '26');
-    $('#mood').textContent = p.line;
-    $('#deck').style.setProperty('--c', p.c);
-    setIso(p.iso); setCap(p.cap);
-  }
-  pads.forEach(function (b) {
-    b.style.setProperty('--c', PRESETS[b.dataset.p].c);
-    b.addEventListener('click', function () { pickPreset(b.dataset.p); });
-  });
-
-  var bm = $('#b-mute'), bb = $('#b-byp');
-  bm.addEventListener('click', function () {
-    S.muted = !S.muted; bm.setAttribute('aria-pressed', S.muted); body.classList.toggle('muted', S.muted); applyMaster();
-  });
-  bb.addEventListener('click', function () {
-    S.byp = !S.byp; bb.setAttribute('aria-pressed', S.byp); body.classList.toggle('byp', S.byp); applyIso(); redraw();
-  });
-
-  /* ---------- canvases ---------- */
-  function mk(id) {
-    var c = document.getElementById(id), o = { c: c, g: c.getContext('2d'), w: 0, h: 0, vis: false };
-    function size() {
-      var d = Math.min(devicePixelRatio || 1, 2), r = c.getBoundingClientRect();
-      var w = Math.max(1, Math.floor(c.parentElement.clientWidth)), h = Math.max(1, Math.round(r.height));
-      if (w === o.w && h === o.h) return;
-      o.w = w; o.h = h;
-      c.width = o.w * d; c.height = o.h * d; o.g.setTransform(d, 0, 0, d, 0, 0);
+    // The chain, used for both live playback and the offline render that draws the output.
+    function chain(ctx, src, db, off) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = off ? 0 : db; comp.knee.value = 0; comp.ratio.value = off ? 1 : 20;
+      comp.attack.value = 0.001; comp.release.value = 0.1;
+      const ws = ctx.createWaveShaper(); ws.curve = clampCurve(off ? 1 : Math.pow(10, db / 20)); ws.oversample = "none";
+      src.connect(comp); comp.connect(ws);
+      return { comp, ws, out: ws };
     }
-    size();
-    if (window.ResizeObserver) new ResizeObserver(function () { size(); redraw(); }).observe(c.parentElement);
-    if (window.IntersectionObserver) new IntersectionObserver(function (e) { o.vis = e[0].isIntersecting; kick(); }).observe(c);
-    else o.vis = true;
-    return o;
-  }
-  var A = mk('c-iso'), B = mk('c-cap');
-  var T = 0, SPEED = 140, STEP = 3;
-
-  function voice(t) {
-    var env = clamp(0.5 + 0.7 * Math.sin(t * 2.3), 0.15, 1);
-    return 0.5 * env * Math.sin(t * 44) * (0.7 + 0.3 * Math.sin(t * 9));
-  }
-  function noise(t) { return (hash(Math.floor(t * 700)) - 0.5) * 1.5; }
-  function spike(t) {
-    var P = 2.6, k = Math.floor(t / P), d = t - k * P;
-    if (d > 0.4) return 0;
-    var kind = hash(k + 3) > 0.5 ? 1 : 0.8;
-    return kind * 1.9 * Math.exp(-d * 14) * Math.cos(d * 260) * (d < 0.01 ? d * 100 : 1);
-  }
-  function accent() { return getComputedStyle(root).getPropertyValue('--acc').trim() || '#ff8a5b'; }
-
-  function drawIso() {
-    var g = A.g, w = A.w, h = A.h, m = h / 2, iso = effIso(), acc = accent();
-    g.clearRect(0, 0, w, h);
-    g.strokeStyle = '#ffffff10'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, m); g.lineTo(w, m); g.stroke();
-    var na = 1 - iso, i, x, t, v, y;
-    g.beginPath();
-    for (x = 0; x <= w; x += 2) {
-      t = T - (w - x) / SPEED; v = voice(t) + noise(t) * na * 1.1; y = m - clamp(v, -1, 1) * m * 0.92;
-      x ? g.lineTo(x, y) : g.moveTo(x, y);
+    function clampCurve(c) {
+      const n = 4097, a = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; a[i] = Math.max(-c, Math.min(c, x)); }
+      return a;
     }
-    g.strokeStyle = 'rgba(200,200,205,' + (0.15 + 0.5 * na).toFixed(2) + ')'; g.lineWidth = 1; g.stroke();
-    g.beginPath();
-    for (x = 0; x <= w; x += 2) {
-      t = T - (w - x) / SPEED; y = m - voice(t) * m * 0.92;
-      x ? g.lineTo(x, y) : g.moveTo(x, y);
-    }
-    g.strokeStyle = acc; g.lineWidth = 2; g.stroke();
-  }
 
-  var grLevel = 0, audioGR = 0;
-  function drawCap() {
-    var g = B.g, w = B.w, h = B.h, m = h / 2, c = S.byp ? 2 : capLevel(), acc = accent(), x, t, v, y, peak = 0;
-    g.clearRect(0, 0, w, h);
-    var cy = c >= 1 ? -9 : m - c * m * 0.92;
-    g.beginPath();
-    for (x = 0; x <= w; x += 2) {
-      t = T - (w - x) / SPEED; v = voice(t) * 0.6 + spike(t);
-      if (x > w - 40) peak = Math.max(peak, Math.abs(v));
-      y = m - clamp(v, -1, 1) * m * 0.92; x ? g.lineTo(x, y) : g.moveTo(x, y);
+    function render() {
+      const buf = S.buf[S.clip]; if (!buf) return;
+      const tok = ++S.tok;
+      const oc = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, buf.length, buf.sampleRate);
+      const s = oc.createBufferSource(); s.buffer = buf;
+      chain(oc, s, Number(ceilEl.value), offEl.checked).out.connect(oc.destination);
+      s.start();
+      const done = r => { if (tok !== S.tok) return; S.out = r.getChannelData(0); S.pkO = null; readouts(); draw(); };
+      const p = oc.startRendering();
+      if (p && p.then) p.then(done); else oc.oncomplete = e => done(e.renderedBuffer);
     }
-    g.strokeStyle = 'rgba(200,200,205,.35)'; g.lineWidth = 1; g.stroke();
-    g.beginPath();
-    for (x = 0; x <= w; x += 2) {
-      t = T - (w - x) / SPEED; v = clamp(voice(t) * 0.6 + spike(t), -c, c); y = m - clamp(v, -1, 1) * m * 0.92;
-      x ? g.lineTo(x, y) : g.moveTo(x, y);
+    function maxAbs(d) { let m = 0; for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > m) m = v; } return m; }
+    function readouts() {
+      const buf = S.buf[S.clip]; if (!buf) return;
+      inEl.innerHTML = dbHtml(Math.round(toDb(maxAbs(buf.getChannelData(0))) * 10) / 10);
+      outEl.innerHTML = S.out ? dbHtml(Math.round(toDb(maxAbs(S.out)) * 10) / 10) : "—";
     }
-    g.strokeStyle = acc; g.lineWidth = 2; g.stroke();
-    if (c < 1) {
-      g.setLineDash([6, 5]); g.strokeStyle = '#e9e7e2'; g.lineWidth = 1.5; g.beginPath();
-      g.moveTo(0, m - c * m * 0.92); g.lineTo(w, m - c * m * 0.92);
-      g.moveTo(0, m + c * m * 0.92); g.lineTo(w, m + c * m * 0.92); g.stroke(); g.setLineDash([]);
-    }
-    var db = c < 1 && peak > c ? 20 * Math.log10(peak / c) : 0;
-    grLevel = Math.max(db / 14, grLevel - 0.06); // fast attack, slow release
-    var lvl = Math.max(grLevel, audioGR / 20);
-    setLed(grLed, clamp(lvl, 0, 1), true);
-  }
 
-  function redraw() { if (reduce) { drawIso(); drawCap(); } }
-  var last = 0, raf = 0;
-  function frame(ts) {
-    raf = 0;
-    var dt = Math.min(0.05, (ts - last) / 1000); last = ts; T += dt;
-    if (A.vis) drawIso();
-    if (B.vis) drawCap();
-    if ((A.vis || B.vis) && !document.hidden) raf = requestAnimationFrame(frame);
-  }
-  function kick() {
-    if (reduce) { T = 2.35; redraw(); return; }
-    if (!raf && (A.vis || B.vis) && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(frame); }
-  }
-  document.addEventListener('visibilitychange', kick);
-  // drag the ceiling line on the canvas
-  function capFromY(e) {
-    var r = B.c.getBoundingClientRect(), m = r.height / 2, lvl = Math.abs(e.clientY - r.top - m) / (m * 0.92);
-    lvl = clamp(lvl, 0.125, 0.79);
-    setCap((20 * Math.log10(lvl) + 18) / 16);
-  }
-  B.c.addEventListener('pointerdown', function (e) { B.c.setPointerCapture(e.pointerId); capFromY(e); e.preventDefault(); });
-  B.c.addEventListener('pointermove', function (e) { if (B.c.hasPointerCapture(e.pointerId)) capFromY(e); });
+    function draw() {
+      const buf = S.buf[S.clip];
+      const { w, h, dpr } = fit(cv), ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, w, h);
+      const ink = css("--ink"), faint = css("--faint"), acc = css("--acc");
+      const mid = h / 2;
+      ctx.fillStyle = css("--hair"); ctx.fillRect(0, Math.floor(mid), w, 1);
+      if (!buf) return;
+      const bw = 2 * dpr, gap = 1 * dpr, cols = Math.floor(w / (bw + gap));
+      if (S.pkW !== w || !S.pk || S.pkClip !== S.clip) { S.pk = peaks(buf.getChannelData(0), cols); S.pkW = w; S.pkClip = S.clip; S.pkO = null; }
+      if (!S.pkO && S.out) S.pkO = peaks(S.out, cols);
+      bars(ctx, S.pk, w, h, faint, 0, w, 0.96, bw, gap);
+      if (S.pkO) bars(ctx, S.pkO, w, h, ink, 0, w, 0.96, bw, gap);
+      // ceiling: lines at +/- ceiling, linear amplitude
+      const c = offEl.checked ? 1 : Math.pow(10, Number(ceilEl.value) / 20), y = c * 0.96 * mid;
+      ctx.fillStyle = acc;
+      if (!offEl.checked) {
+        for (const yy of [mid - y, mid + y]) for (let x = 0; x < w; x += 8 * dpr) ctx.fillRect(x, Math.round(yy), 5 * dpr, Math.max(1, dpr));
+      }
+      if (S.play) { const p = Math.min(1, (S.play.ctx.currentTime - S.t0) / buf.duration); ctx.fillStyle = ink; ctx.fillRect(Math.round(p * w), 0, dpr, h); }
+    }
+    function tick() { draw(); if (S.play) S.raf = requestAnimationFrame(tick); }
 
-  /* ---------- sound (nothing plays until a click) ---------- */
-  var ctx = null, master = null, limiter = null, pre = null, bus = null, grTimer = 0;
-  function audio() {
-    if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return true; }
-    var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
-    ctx = new AC();
-    master = ctx.createGain(); master.connect(ctx.destination);
-    limiter = ctx.createDynamicsCompressor();
-    limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
-    bus = ctx.createGain(); // all test sounds land here
-    pre = bus; routeLimiter();
-    applyMaster(); applyCap();
-    return true;
-  }
-  function routeLimiter() {
-    bus.disconnect(); limiter.disconnect();
-    if (S.lim) { bus.connect(limiter); limiter.connect(master); } else bus.connect(master);
-  }
-  function noiseBuf(sec) {
-    var n = Math.floor(ctx.sampleRate * sec), b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0);
-    for (var i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-    return b;
-  }
-  function boom(t) {
-    var s = ctx.createBufferSource(); s.buffer = noiseBuf(1.4);
-    var f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(90, t + 1.2);
-    var g = ctx.createGain(); g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.3);
-    s.connect(f); f.connect(g); g.connect(bus); s.start(t);
-    var o = ctx.createOscillator(); o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
-    var og = ctx.createGain(); og.gain.setValueAtTime(1, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
-    o.connect(og); og.connect(bus); o.start(t); o.stop(t + 1);
-  }
-  function shot(t) {
-    var s = ctx.createBufferSource(); s.buffer = noiseBuf(0.3);
-    var f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 600;
-    var g = ctx.createGain(); g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-    s.connect(f); f.connect(g); g.connect(bus); s.start(t);
-    var o = ctx.createOscillator(); o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.12);
-    var og = ctx.createGain(); og.gain.setValueAtTime(0.9, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-    o.connect(og); og.connect(bus); o.start(t); o.stop(t + 0.2);
-  }
-  function shriek(t) {
-    var o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(2600, t);
-    var l = ctx.createOscillator(), lg = ctx.createGain(); l.frequency.value = 9; lg.gain.value = 260; l.connect(lg); lg.connect(o.frequency);
-    var g = ctx.createGain(); g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.9, t + 0.03); g.gain.setValueAtTime(0.9, t + 0.6); g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
-    o.connect(g); g.connect(bus); o.start(t); l.start(t); o.stop(t + 0.9); l.stop(t + 0.9);
-  }
-  var SND = { boom: boom, shot: shot, shriek: shriek };
-  function watchGR() {
-    clearInterval(grTimer);
-    var until = performance.now() + 1800;
-    grTimer = setInterval(function () {
-      audioGR = S.lim ? -limiter.reduction : 0;
-      if (reduce) setLed(grLed, clamp(audioGR / 20, 0, 1), true);
-      if (performance.now() > until) { clearInterval(grTimer); audioGR = 0; if (reduce) setLed(grLed, 0, true); }
-    }, 50);
-  }
-  [].forEach.call(document.querySelectorAll('.snd'), function (b) {
-    b.addEventListener('click', function () {
-      if (S.muted || !audio()) return;
-      applyMaster(); applyCap(); routeLimiter();
-      SND[b.dataset.s](ctx.currentTime + 0.02);
-      watchGR();
-      b.classList.add('fire'); setTimeout(function () { b.classList.remove('fire'); }, 400);
+    function stopPlay() {
+      if (S.play) { try { S.play.src.onended = null; S.play.src.stop(); } catch (e) {} S.play = null; }
+      cancelAnimationFrame(S.raf); draw();
+    }
+    function play() {
+      const buf = S.buf[S.clip]; if (!buf) return;
+      stopPlay();
+      if (!S.ctx) S.ctx = new AC();
+      if (S.ctx.state === "suspended") S.ctx.resume();
+      const ctx = S.ctx, src = ctx.createBufferSource(); src.buffer = buf;
+      const ch = chain(ctx, src, Number(ceilEl.value), offEl.checked);
+      const vol = ctx.createGain(); vol.gain.value = Math.pow(Number(volEl.value) / 100, 2);
+      ch.out.connect(vol); vol.connect(ctx.destination);
+      S.play = { ctx, src, ch, vol };
+      S.t0 = ctx.currentTime;
+      src.onended = () => { if (S.play && S.play.src === src) { S.play = null; cancelAnimationFrame(S.raf); draw(); } };
+      src.start();
+      tick();
+    }
+    function select(name) {
+      S.clip = name;
+      clipBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.clip === name)));
+      S.out = null; S.pkO = null; S.pk = null;
+      stopPlay();
+      load(URLS[name]).then(b => { S.buf[name] = b; if (S.clip === name) { readouts(); draw(); render(); } });
+    }
+    function live() {
+      if (!S.play) return;
+      const db = Number(ceilEl.value), off = offEl.checked, ch = S.play.ch, t = S.play.ctx.currentTime;
+      ch.comp.threshold.setValueAtTime(off ? 0 : db, t); ch.comp.ratio.setValueAtTime(off ? 1 : 20, t);
+      ch.ws.curve = clampCurve(off ? 1 : Math.pow(10, db / 20));
+    }
+    let deb = 0;
+    function changed() {
+      const cv0 = Number(ceilEl.value);
+      ceilV.innerHTML = '<bdi dir="ltr">' + (cv0 === 0 ? "" : "−") + ar(Math.abs(cv0)) + "</bdi> ديسيبل";
+      volV.innerHTML = '<bdi dir="ltr">' + ar(volEl.value) + "٪</bdi>";
+      live(); draw();
+      clearTimeout(deb); deb = setTimeout(render, 70);
+    }
+    ceilEl.addEventListener("input", changed);
+    offEl.addEventListener("change", () => { live(); changed(); });
+    volEl.addEventListener("input", () => {
+      volV.innerHTML = '<bdi dir="ltr">' + ar(volEl.value) + "٪</bdi>";
+      if (S.play) S.play.vol.gain.value = Math.pow(Number(volEl.value) / 100, 2);
     });
-  });
-  var bl = $('#b-lim');
-  bl.addEventListener('click', function () {
-    S.lim = !S.lim; bl.setAttribute('aria-checked', S.lim); bl.textContent = S.lim ? 'الحد: شغّال' : 'الحد: طافي';
-    if (ctx) routeLimiter();
-  });
-
-  /* ---------- start ---------- */
-  setVol(S.vol);
-  pickPreset('pod');
-  setLed(grLed, 0, true);
-  kick();
+    clipBtns.forEach(b => b.addEventListener("click", () => {
+      if (S.clip !== b.dataset.clip) select(b.dataset.clip);
+      // a click is the only thing that makes sound
+      const go = () => play();
+      if (S.buf[b.dataset.clip]) go(); else load(URLS[b.dataset.clip]).then(buf => { S.buf[b.dataset.clip] = buf; go(); });
+    }));
+    window.addEventListener("resize", () => { S.pkW = 0; draw(); });
+    lazy($("#gd-wave-box"), () => select("explosion"));
+    draw();
+  })();
 })();
