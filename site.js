@@ -108,11 +108,13 @@
     var c = document.getElementById(id), o = { c: c, g: c.getContext('2d'), w: 0, h: 0, vis: false };
     function size() {
       var d = Math.min(devicePixelRatio || 1, 2), r = c.getBoundingClientRect();
-      o.w = Math.max(1, r.width); o.h = Math.max(1, r.height);
+      var w = Math.max(1, Math.floor(c.parentElement.clientWidth)), h = Math.max(1, Math.round(r.height));
+      if (w === o.w && h === o.h) return;
+      o.w = w; o.h = h;
       c.width = o.w * d; c.height = o.h * d; o.g.setTransform(d, 0, 0, d, 0, 0);
     }
     size();
-    if (window.ResizeObserver) new ResizeObserver(function () { size(); redraw(); }).observe(c);
+    if (window.ResizeObserver) new ResizeObserver(function () { size(); redraw(); }).observe(c.parentElement);
     if (window.IntersectionObserver) new IntersectionObserver(function (e) { o.vis = e[0].isIntersecting; kick(); }).observe(c);
     else o.vis = true;
     return o;
