@@ -37,7 +37,7 @@ header.top{display:flex;justify-content:space-between;align-items:center;padding
 .dl:active{transform:translateY(3px);box-shadow:0 1px 0 #0007}
 .dl small{font-weight:500;opacity:.75;font-size:14px}
 
-.deck{background:linear-gradient(#2b2d31,var(--deck));border-radius:20px;padding:18px;display:grid;gap:14px;box-shadow:0 2px 0 #ffffff12 inset,0 30px 60px -20px #000c;transition:filter .5s;min-width:0}
+.deck{background:linear-gradient(#2b2d31,var(--deck));border-radius:20px;padding:18px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;box-shadow:0 2px 0 #ffffff12 inset,0 30px 60px -20px #000c;transition:filter .5s;min-width:0}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--deck2);border-radius:12px;padding:12px}
 button{font:inherit;color:var(--txt);cursor:pointer}
 button:focus-visible,[role=slider]:focus-visible{outline:2px solid var(--txt);outline-offset:3px}
@@ -61,7 +61,7 @@ button:focus-visible,[role=slider]:focus-visible{outline:2px solid var(--txt);ou
 .scope{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .lbl{display:flex;justify-content:space-between;gap:8px;font-size:14px}
 .lbl span{color:var(--dim)}
-canvas{width:100%;height:122px;display:block;background:#0e0f11;border-radius:8px;touch-action:pan-y}
+canvas{width:100%;max-width:100%;min-width:0;height:122px;display:block;background:#0e0f11;border-radius:8px;touch-action:pan-y}
 #c-cap{cursor:ns-resize;touch-action:none}
 
 .ctl{justify-content:space-between}
