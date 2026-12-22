@@ -1,0 +1,562 @@
+"use strict";
+/* The Nabra window. All state lives in the app (Rust): it calls window.nabra.frame about ten
+   times a second, and this page answers with commands (window.ipc.postMessage). */
+const send = (cmd, arg) => window.ipc.postMessage(JSON.stringify(arg === undefined ? { cmd } : { cmd, arg }));
+const label = (id, t) => setText($(id + " span"), t);
+let snap = null;
+
+/* at most one message per setting per drawn frame, however fast the hand moves */
+const waiting = new Map();
+let flush = 0;
+function queue(id, cmd, arg) {
+  waiting.set(id, [cmd, arg]);
+  if (!flush) flush = requestAnimationFrame(() => {
+    flush = 0;
+    waiting.forEach((m) => send(...m));
+    waiting.clear();
+  });
+}
+
+/* ---------- the sliders ---------- */
+const DEFS = {
+  nr: { label: "قوة العزل", key: "strength", min: 0, max: 100, rest: 70, step: 1, unit: "بالمية" },
+  in: { label: "مستوى المايك", key: "input_trim_db", min: -24, max: 24, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
+  level: { label: "تقريب الصوت", key: "level_amount", min: 0, max: 100, rest: 0, step: 1, unit: "بالمية" },
+  out: { label: "مستوى الخروج", key: "output_gain_db", min: -12, max: 12, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
+  low: { label: "الثقل", key: "tone_low_db", min: -6, max: 6, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
+  mid: { label: "الدفا", key: "tone_mid_db", min: -4, max: 4, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
+  high: { label: "الوضوح", key: "tone_high_db", min: -6, max: 6, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
+  deess: { label: "تخفيف السين", key: "tone_deess", min: 0, max: 2, rest: 1, step: 0.05, mul: 100, unit: "بالمية" },
+  comp: { label: "ثبات الصوت", key: "tone_comp", min: 0, max: 2, rest: 1, step: 0.05, mul: 100, unit: "بالمية" },
+  ceil: { label: "سقف الصوت", key: "guard_ceiling_db", min: -40, max: 0, rest: -12, step: 1, signed: true, unit: "ديسيبل" },
+  sharp: { label: "تهذيب الحدة", key: "guard_sharp", min: 0, max: 100, rest: 30, step: 1, unit: "بالمية" },
+};
+const sliders = {};
+$$(".slider[data-k]").forEach((el) => {
+  const d = DEFS[el.dataset.k];
+  sliders[el.dataset.k] = makeSlider(el, { ...d, send: (v) => queue(d.key, "Set", { key: d.key, value: v }) });
+});
+$(".track", sliders.level.el).setAttribute("aria-describedby", "level-help");
+$$(".lit").forEach(light);
+
+/* ---------- presets: one strip, the ink moves to the chosen one ---------- */
+const presets = (() => {
+  const box = $("#presets"), seg = box.parentElement, ink = h("i", "ink");
+  const X = spring(0), Y = spring(0), W = spring(0), O = spring(0), lean = spring(0);
+  let btns = [], sig = "", cur = "", held = 0, fresh = true;
+  const place = () => {
+    const b = btns.find((b) => b.dataset.id === cur);
+    O.to = b ? 1 : 0;
+    if (b) {
+      X.to = b.offsetLeft; Y.to = b.offsetTop; W.to = b.offsetWidth;
+      if (fresh) { X.x = X.to; Y.x = Y.to; W.x = W.to; fresh = !W.to; }
+    }
+    btns.forEach((x, i) => { x.setAttribute("aria-checked", x === b); x.tabIndex = x === b || (!b && !i) ? 0 : -1; });
+  };
+  const pick = (id) => { cur = id; held = performance.now() + 700; place(); send("Preset", { id }); };
+  seg._lit.each = (x, y, r, over) => {
+    const lx = x - r.left - 5, ly = y - r.top - 5 + box.scrollTop;
+    lean.to = over ? clamp((lx - X.x - W.x / 2) * 0.05, -5, 5) : 0;        /* the ink stretches towards the pointer */
+    ink.style.setProperty("--ix", (lx - X.x).toFixed(1) + "px"); ink.style.setProperty("--iy", (ly - Y.x).toFixed(1) + "px");
+  };
+  tick((dt) => {
+    if (refit) { fresh = true; place(); }
+    else if (!fresh && [X, Y, W, O, lean].every((s) => s.x === s.to)) return;
+    [X, Y, W, O, lean].forEach((s) => step(s, dt));
+    ink.style.width = Math.max(0, W.x + Math.abs(lean.x)).toFixed(2) + "px";
+    ink.style.transform = `translate(${(X.x + Math.min(0, lean.x)).toFixed(2)}px,${Y.x.toFixed(2)}px)`;
+    ink.style.opacity = clamp(O.x, 0, 1).toFixed(3);
+  });
+  box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) pick(b.dataset.id); });
+  box.addEventListener("keydown", (e) => {
+    const d = { ArrowLeft: 1, ArrowDown: 1, ArrowRight: -1, ArrowUp: -1 }[e.key], i = btns.indexOf(e.target);
+    if (!d || i < 0) return;
+    e.preventDefault();
+    const nx = btns[(i + d + btns.length) % btns.length];
+    pick(nx.dataset.id); nx.focus();
+  });
+  return (s) => {
+    const next = JSON.stringify(s.presets.map((p) => [p.id, p.name_ar]));
+    const same = next === sig;
+    if (!same) {
+      sig = next;
+      btns = s.presets.map((p) => {
+        const b = h("button", "", p.name_ar);
+        b.dataset.id = p.id; b.title = p.name_ar; b.setAttribute("role", "radio");
+        return b;
+      });
+      box.replaceChildren(ink, ...btns);
+      fresh = true;
+    }
+    if (performance.now() > held && cur !== s.preset_id) cur = s.preset_id; else if (same) return;
+    place();
+  };
+})();
+
+/* ---------- status ---------- */
+const STATES = {
+  running: ["شغّالة على", "ok"],
+  muted: ["المايك مكتوم", "mute"],
+  bypassed: ["بدون معالجة", "warn"],
+  no_cable: ["ما فيه كيبل وهمي", "mute"],
+  no_mic: ["ما فيه مايك متصل", "mute"],
+  silent_mic: ["المايك ما يرسل صوت", "warn"],
+  fallback: ["شغّالة على مايك بديل", "warn"],
+};
+function renderTop(s, f) {
+  const [text, dot] = STATES[s.state] || ["…", ""];
+  setText($("#state"), s.state === "running" && !s.mic ? "شغّالة" : text);
+  setText($("#micname"), s.mic && s.state !== "no_mic" ? s.mic.name : "");
+  $("#micname").title = s.mic ? s.mic.name : "";
+  $("#dot").className = "dot " + dot;
+  $("#win").dataset.state = s.state;
+  const u = f.update, upd = $("#upd");
+  upd.hidden = !u;
+  if (u) { label("#upd", u.busy ? "جاري التحديث…" : "تحديث جاهز: " + u.version); upd.title = (u.notes || []).join("\n"); upd.disabled = !!u.busy; }
+  const muted = !!s.settings.muted;
+  label("#mute", muted ? "فك الكتم" : "كتم");
+  $("#mute").setAttribute("aria-pressed", muted);
+  setText($("#hk-m"), s.settings.hotkey_mute || "");
+  const need = !!s.mic && !s.calibrated;
+  $("#cal-hint").hidden = !need;
+  $("#cal").classList.toggle("bright", need);
+  setText($("#cal-help"), need ? "هذا المايك يحتاج معايرة، تاخذ نص دقيقة." : "المعايرة تضبط نبرة على مايكك وغرفتك، وتاخذ نص دقيقة.");
+  $("#shared").hidden = !s.cable_shared;
+}
+
+/* ---------- the suggestion card ---------- */
+const SUGGEST = {
+  default_mic: "تبغى «نبرة» يصير المايك الأساسي في جهازك؟",
+  guard_resume: "حماية السمع كانت شغّالة. تبغى أشغّلها؟ صوت الجهاز بيمر من نبرة.",
+};
+const ask = { which: null, answered: null, at: 0 };
+function renderAsk(s) {
+  const which = SUGGEST[s.suggest] ? s.suggest : null;
+  /* an answered card stays away, unless Windows refused and the app still asks */
+  if (which !== ask.answered || performance.now() - ask.at > 4000) ask.answered = null;
+  ask.which = ask.answered ? null : which;
+  if (ask.which) setText($("#ask-t"), SUGGEST[ask.which]);
+  $("#ask").classList.toggle("below", !ask.which);
+  $("#ask").inert = !ask.which;
+}
+const answer = (yes) => {
+  if (!ask.which) return;
+  send("Suggest", { which: ask.which, yes });
+  ask.answered = ask.which; ask.at = performance.now();
+  if (snap) renderAsk(snap);
+};
+$("#ask-yes").onclick = () => answer(true);
+$("#ask-no").onclick = () => answer(false);
+
+/* ---------- lists of devices ---------- */
+function fillSelect(sel, auto, items, id) {
+  if (document.activeElement === sel && sel._open) return;
+  const gone = id && !items.some((o) => o.id === id);
+  const sig = JSON.stringify([items.map((o) => [o.id, o.name]), gone && id]);
+  if (sig !== sel._sig) {
+    sel._sig = sig;
+    const opt = (v, t) => { const o = h("option", "", t); o.value = v; return o; };
+    sel.replaceChildren(opt("", auto), ...items.map((o) => opt(o.id, o.name)), ...(gone ? [opt(id, "جهاز غير موصول")] : []));
+  }
+  if (sel.value !== (id || "")) sel.value = id || "";
+}
+for (const [id, cmd] of [["#micsel", "PickMic"], ["#gout", "PickGuardOut"]]) {
+  const sel = $(id);
+  sel.addEventListener("pointerdown", () => (sel._open = true));
+  sel.addEventListener("keydown", () => (sel._open = true));
+  sel.addEventListener("blur", () => (sel._open = false));
+  sel.addEventListener("change", () => { send(cmd, { id: sel.value || null }); setTimeout(() => (sel._open = false), 700); });
+}
+
+/* ---------- settings ---------- */
+const HOTKEYS = [["#hk-mute", "mute", "hotkey_mute", "الكتم"], ["#hk-bypass", "bypass", "hotkey_bypass", "التجاوز"]];
+const check = (id, on) => $(id).setAttribute("aria-checked", !!on);
+function renderSettings(s, f) {
+  fillSelect($("#micsel"), "تلقائي (مايك ويندوز)", s.mics, s.settings.mic_id);
+  for (const [id, , key, word] of HOTKEYS) {
+    if (document.activeElement !== $(id)) $(id).value = s.settings[key];
+    setText($(id + "-err"), s.hotkey_failures.some((x) => x.includes(word)) ? "هذا الاختصار مشغول في برنامج ثاني" : "");
+  }
+  check("#autostart", s.settings.autostart);
+  check("#defmic", s.default_mic);
+  label("#rename", s.name_reverted ? "اسم المايك رجع، اضغط لإعادته" : "سمِّ المايك نبرة");
+  $("#rename").hidden = !!s.mic_named;
+  $("#rename").classList.toggle("bright", !!s.name_reverted);
+  setText($("#lat"), s.latency_ms > 0 ? `التأخير ${Math.round(s.latency_ms)} ملّي ثانية` : "التأخير غير معروف الحين");
+  setText($("#ver"), "الإصدار " + f.version);
+}
+for (const [id, which] of HOTKEYS) {
+  const inp = $(id);
+  inp.onchange = () => send("Hotkey", { which, combo: inp.value.trim() });
+  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") { if (e.key === "Escape" && snap) inp.value = snap.settings["hotkey_" + which]; inp.blur(); } };
+}
+
+/* ---------- hearing guard ---------- */
+const GUARD_PROBLEMS = {
+  no_device: "ما فيه جهاز السماعة. جهّزه من الزر تحت.",
+  output_gone: "السماعة اللي تشغّل عليها انقطعت. رجّعت صوت ويندوز لوضعه، وأسألك إذا رجعت.",
+  switch_failed: "ويندوز ما قبل يغيّر جهاز الصوت. جرّب مرة ثانية.",
+  start_failed: "ما قدرت أفتح الصوت على هذي السماعة. جرّب سماعة ثانية من القائمة.",
+  user_moved: "غيّرت جهاز الصوت، فوقّفت الحماية.",
+};
+function renderGuard(s, f) {
+  const g = s.guard, st = $("#guard-stat");
+  check("#guard", g.on);
+  let msg = "مطفية. صوت التطبيقات يطلع بدون سقف.";
+  if (g.problem) msg = GUARD_PROBLEMS[g.problem] || "الحماية وقفت. جرّب تشغّلها مرة ثانية.";
+  else if (g.on && g.active) msg = "شغّالة. ما يطلع صوت أعلى من السقف." + (g.latency_ms > 0 ? ` التأخير ${Math.round(g.latency_ms)} ملّي ثانية.` : "");
+  else if (g.on) msg = "أجهّز الحماية…";
+  setText(st, msg);
+  st.classList.toggle("warn", !!g.problem);
+  $("#guard-body").classList.toggle("dim", !g.on);
+  $$("[data-test]").forEach((b) => (b.disabled = !g.active));
+  fillSelect($("#gout"), "تلقائي (السماعة قبل التشغيل)", g.outputs, g.out_id);
+  $("#guard-box").hidden = g.device;
+  renderSetup("guard", f.guard_setup, "جهّز السماعة");
+  $("#guard-rename").hidden = !(g.device && !g.named);
+  $("#guard-rename").disabled = !!f.guard_renaming;
+}
+
+/* ---------- one-click install of a virtual device ---------- */
+const SETUP = {
+  downloading: (p) => `أحمّل الكيبل… ${Math.round(p)}٪`,
+  extracting: () => "أفك الضغط…",
+  verifying: () => "أتأكد من توقيع الملف…",
+  installing: () => "أثبّت الجهاز. وافق على رسالة ويندوز، وإذا طلع مثبّت اضغط تثبيت…",
+  checking: () => "أنتظر ظهور الكيبل…",
+  restart: () => "لازم تعيد تشغيل الجهاز عشان يكتمل التثبيت.",
+};
+function renderSetup(id, s, start) {
+  s = s || { phase: "idle", pct: 0 };
+  const known = SETUP[s.phase], busy = !!known && s.phase !== "restart", failed = s.phase === "failed";
+  const msg = failed ? s.error : known ? known(s.pct || 0) : "";
+  const st = $(`#${id}-status`), prog = $(`#${id}-prog`);
+  st.hidden = !msg;
+  st.classList.toggle("warn", failed);
+  setText(st, msg || "");
+  prog.hidden = !busy;
+  prog.classList.toggle("wait", s.phase !== "downloading");
+  prog.firstElementChild.style.width = s.phase === "downloading" ? s.pct + "%" : "";
+  $(`#${id}-setup`).hidden = busy || s.phase === "restart";
+  label(`#${id}-setup`, failed ? "جرّب مرة ثانية" : start);
+  $(`#${id}-restart`).hidden = s.phase !== "restart";
+}
+
+/* ---------- per-app volumes ---------- */
+const appRows = new Map();
+function renderApps(s) {
+  const box = $("#apps"), apps = s.apps, keys = apps.map((a) => a.key);
+  appRows.forEach((r, k) => { if (!keys.includes(k)) { r.slider.drop(); unlight(r.el); r.el.remove(); appRows.delete(k); } });
+  for (const a of apps) {
+    let r = appRows.get(a.key);
+    if (!r) {
+      const el = h("div", "app"), sl = h("div", "slider"), lock = button("small", "ثبّت"), drop = button("small", "احذف");
+      const name = a.key === "@system" ? "أصوات ويندوز" : a.key.replace(/\.exe$/i, "");
+      el.dataset.app = a.key;
+      el.append(sl, lock, drop);
+      lock.setAttribute("aria-label", "ثبّت مستوى " + name); drop.setAttribute("aria-label", "احذف " + name);
+      const slider = makeSlider(sl, { label: name, min: 0, max: 100, step: 1, unit: "بالمية", send: (v) => queue("app:" + a.key, "AppVolume", { app: a.key, value: v }) });
+      r = { el, lock, drop, slider };
+      lock.onclick = () => { const x = snap.apps.find((y) => y.key === a.key); if (x) send("AppLock", { app: a.key, on: !x.lock }); };
+      drop.onclick = () => send("AppForget", { app: a.key });
+      appRows.set(a.key, r);
+      box.append(el);
+    }
+    r.slider.sync(a.volume);
+    r.lock.setAttribute("aria-pressed", !!a.lock);
+    r.drop.hidden = a.running;
+    r.el.classList.toggle("idle", !a.running);
+  }
+  if ([...box.children].some((c, i) => c.dataset.app !== keys[i]) && ![...appRows.values()].some((r) => r.slider.busy)) box.append(...keys.map((k) => appRows.get(k).el));
+  setText($("#apps-help"), apps.length ? "الأسماء الباهتة تطبيقات محفوظة وغير شغّالة. «ثبّت» يرجّع الصوت لو غيّره ويندوز." : "ما فيه تطبيق يشغّل صوت الحين.");
+}
+
+/* ---------- calibration and before/after ---------- */
+const db = (v) => { const n = +v.toFixed(1); return `\u2066${n < 0 ? "−" : n > 0 ? "+" : ""}${Math.abs(n)}\u2069`; };   /* kept left to right in the Arabic line */
+const act = (text, fn, cls = "") => { const b = button(cls, text); b.onclick = fn; return b; };
+const row = (...b) => h("div", "row", ...b);
+const cancel = (t = "إلغاء", cls = "") => act(t, () => send("CancelSession"), cls);
+const stage = (names, on) => h("ol", "stage", ...names.map((t, i) => h("li", i === on ? "on" : i < on ? "past" : "", t)));
+const line = (k, v) => h("div", "", h("span", "", k), h("b", "", v));
+const big = (t) => h("div", "large", t);
+const count = () => h("div", "count");
+const level = () => h("div", "level", h("i"));
+function sessionBody(x) {
+  const title = (t) => { const e = h("h2", "", t); e.id = "session-h"; return e; };
+  if (x.kind === "calibrate") {
+    const at = (i) => stage(["اسكت", "تكلم", "النتيجة"], i), t = title("معايرة المايك");
+    switch (x.phase) {
+      case "silence": return [t, at(0), big("اسكت 3 ثواني"), h("p", "", "لا تتكلم ولا تحرّك شي، أسمع ضجة الغرفة بس."), count(), level(), row(cancel())];
+      case "prompt": return [t, at(1), big("استعد"), h("p", "", "بعد لحظات اقرأ هذي الجملة بصوتك العادي."), h("blockquote", "", x.sentence), count(), row(cancel())];
+      case "speech": return [t, at(1), big("تكلم 10 ثواني"), h("blockquote", "", x.sentence), count(), level(), row(cancel())];
+      case "done": {
+        const r = x.result;
+        return [title("انحفظت المعايرة لهذا المايك"), at(2), h("div", "result",
+          line("تعديل مستوى الصوت", db(r.gain) + " ديسيبل"), line("مستوى الضجة", db(r.noise) + " ديسيبل"), line("مستوى الكلام", db(r.speech) + " ديسيبل"),
+          ...(r.cuts.length ? r.cuts.map((c) => line(`عند ${Math.round(c.freq)} هرتز`, db(c.gain) + " ديسيبل")) : [line("ما احتاج صوتك أي قطع", "")])),
+          row(cancel("تمام", "bright"))];
+      }
+      default: return [title("ما تمت المعايرة"), h("p", "", x.error || ""), row(act("أعد المعايرة", () => send("StartCalibration"), "bright"), cancel("إغلاق"))];
+    }
+  }
+  const at = (i) => stage(["سجّل", "قبل", "بعد"], i), t = title("قبل / بعد");
+  switch (x.phase) {
+    case "recording": return [t, at(0), big("تكلم الحين"), h("p", "", "أسجّل صوتك 6 ثواني، وبعدها تسمع الفرق."), count(), level(), row(cancel())];
+    case "processing": return [t, at(0), big("أعالج الصوت…"), row(cancel())];
+    case "before": return [t, at(1), big("هذا صوتك قبل…"), row(cancel("إيقاف"))];
+    case "after": return [t, at(2), big("وهذا بعد…"), row(cancel("إيقاف"))];
+    case "done": return [t, at(2), big("سمعت الفرق؟"), row(act("شغّل مرة ثانية", () => send("ReplayAb"), "bright"), cancel("تمام"))];
+    default: return [title("ما تم الاختبار"), h("p", "", x.error || ""), row(act("جرّب مرة ثانية", () => send("StartAb"), "bright"), cancel("إغلاق"))];
+  }
+}
+let sessionKey = "", sessionLevel = 0;
+function renderSession(x) {
+  const card = $("#session");
+  sessionLevel = x && x.level !== undefined ? clamp((x.level + 60) / 60, 0, 1) : 0;
+  const key = x ? x.kind + ":" + x.phase : "";
+  if (key !== sessionKey) {
+    sessionKey = key;
+    if (!x) return;                           /* keep the last words while it fades out */
+    unlight(card);
+    card.replaceChildren(...sessionBody(x));
+    const b = $(".btn", card);
+    setTimeout(() => b.isConnected && b.focus({ preventScroll: true }), 0);
+  }
+  const c = $(".count", card);
+  if (x && c && x.remaining !== undefined) setText(c, String(Math.ceil(x.remaining)));
+}
+
+/* ---------- screens over the window ---------- */
+let over = "";
+function renderOver(f) {
+  const next = f.session ? "#ov-session" : snap.cable ? "" : "#ov-cable";
+  if (next === over) return;
+  over = next;
+  for (const id of ["#ov-session", "#ov-cable"]) { $(id).classList.toggle("show", id === next); $(id).inert = id !== next; }
+  $("#win").inert = !!next;
+}
+
+/* ---------- the drawer: advanced or settings ---------- */
+let pane = "";
+function openPane(id) {
+  const from = pane;
+  pane = id;
+  $("#win").classList.toggle("open", !!id);
+  $("#drawer").inert = !id;
+  if (id) { $("#pane-adv").hidden = id !== "adv"; $("#pane-set").hidden = id !== "gear"; $("#drawer").scrollTop = 0; }
+  for (const b of ["adv", "gear"]) $("#" + b).setAttribute("aria-expanded", b === id);
+  refit = true;
+  if (!id && from) $("#" + from).focus({ preventScroll: true });
+}
+for (const b of ["adv", "gear"]) $("#" + b).onclick = () => openPane(pane === b ? "" : b);
+
+function openSave(on) {
+  $("#save").hidden = !on; $("#save-open").hidden = on;
+  if (on) { $("#presetname").value = ""; $("#presetname").focus(); }
+}
+$("#save-open").onclick = () => openSave(true);
+$("#save-cancel").onclick = () => openSave(false);
+$("#save-ok").onclick = () => {
+  const name = $("#presetname").value.trim();
+  if (!name) { toast("اكتب اسم للقالب"); $("#presetname").focus(); return; }
+  send("SavePreset", { name });
+  openSave(false);
+};
+$("#presetname").onkeydown = (e) => {
+  e.stopPropagation();
+  if (e.key === "Enter") $("#save-ok").click(); else if (e.key === "Escape") { openSave(false); $("#save-open").focus(); }
+};
+
+/* ---------- the title bar ----------
+   The page draws it. Any empty spot at the top drags the window, a double click fills the
+   screen, and the top edge resizes (Windows handles the other three edges). */
+const root = document.documentElement;
+$("#w-min").onclick = () => send("Win", "Minimize");
+$("#w-max").onclick = () => send("Win", "Maximize");
+$("#w-close").onclick = () => send("Hide");
+const barHeight = () => $(".bar").offsetHeight || 64;
+const topEdge = (e) => e.clientY > 5 || root.classList.contains("maxed") ? "" : e.clientX < 12 ? "nw" : e.clientX > innerWidth - 12 ? "ne" : "n";
+let edge = "";
+document.addEventListener("pointermove", (e) => {
+  const now = e.buttons ? "" : topEdge(e);
+  if (now === edge) return;
+  if (edge) root.classList.remove("edge-" + edge);
+  if (now) root.classList.add("edge-" + now);
+  edge = now;
+});
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  const side = topEdge(e);
+  if (side) { e.preventDefault(); e.stopPropagation(); send("Win", { n: "Top", nw: "TopLeft", ne: "TopRight" }[side]); return; }
+  if (e.clientY > barHeight() || e.target.closest("button,input,select,.slab,.drawer,.panel")) return;
+  e.preventDefault();
+  send("Win", e.detail === 2 ? "Maximize" : "Drag");
+}, true);
+const away = () => root.classList.toggle("away", !document.hasFocus());
+addEventListener("focus", away); addEventListener("blur", away);
+function maximised(on) {
+  if (root.classList.contains("maxed") === on) return;
+  root.classList.toggle("maxed", on);
+  const t = on ? "استعادة" : "تكبير";
+  $("#w-max").title = t; $("#w-max").setAttribute("aria-label", t);
+}
+
+/* ---------- plain buttons ---------- */
+const on = (id, fn) => ($(id).onclick = () => snap && fn(snap));
+on("#mute", (s) => send("Mute", !s.settings.muted));
+on("#byp", (s) => send("Bypass", !s.settings.bypass));
+on("#guard", (s) => send("Guard", !s.guard.on));
+on("#autostart", (s) => send("Autostart", !s.settings.autostart));
+on("#defmic", (s) => send("DefaultMic", !s.default_mic));
+for (const [id, cmd] of [["#ab", "StartAb"], ["#cal", "StartCalibration"], ["#cal-hint", "StartCalibration"], ["#upd", "InstallUpdate"], ["#rename", "RenameMic"], ["#logs", "OpenLogs"],
+  ["#cable-setup", "SetupCable"], ["#cable-restart", "RestartWindows"], ["#cable-site", "OpenCableSite"],
+  ["#guard-setup", "SetupGuard"], ["#guard-restart", "RestartWindows"], ["#guard-site", "OpenCableSite"], ["#guard-rename", "RenameGuard"]]) $(id).onclick = () => send(cmd);
+$$("[data-test]").forEach((b) => (b.onclick = () => send("GuardTest", { which: b.dataset.test })));
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (over === "#ov-session") send("CancelSession"); else if (pane && !over) openPane(""); else send("Hide");
+});
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+
+let toastTimer = 0;
+function toast(t) {
+  const el = $("#toast");
+  el.textContent = t;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+/* ---------- live levels ---------- */
+const lv = { in: spring(0), out: spring(0), nr: spring(0), gpk: spring(0), gr: spring(0), boost: spring(0), ses: spring(0) };
+const unit = (v, floor) => clamp(((v ?? -120) - floor) / -floor, 0, 1);
+function readLevels(s) {
+  const muted = s.state === "muted", g = s.guard;
+  lv.in.to = muted ? 0 : unit(s.input_peak_db, -54);
+  lv.out.to = muted ? 0 : unit(s.output_peak_db, -54);
+  lv.nr.to = muted ? 0 : clamp((s.denoise_reduction_db || 0) / 24, 0, 1);
+  lv.gpk.to = g.active ? unit(g.peak_db, -40) : 0;
+  lv.gr.to = g.active ? clamp((g.gr_db || 0) / 24, 0, 1) : 0;
+  lv.boost.to = s.settings.level_amount > 0 && !muted ? clamp((s.level_gain_db || 0) / 15, 0, 1) : 0;
+  lv.ses.to = sessionLevel;
+}
+const bars = [["#m-in", "in"], ["#m-out", "out"], ["#m-nr", "nr"], ["#m-gpk", "gpk"], ["#m-gr", "gr"]].map(([id, k]) => [$(id), k]);
+let shownBoost = "";
+tick((dt) => {
+  Object.values(lv).forEach((s) => step(s, dt, s.to > s.x ? 0.5 : 1.3));        /* quick rise, gentle fall */
+  const put = (el, v) => { const t = `scaleX(${clamp(v, 0, 1).toFixed(3)})`; if (el._t !== t) el.style.transform = el._t = t; };
+  bars.forEach(([el, k]) => put(el, lv[k].x));
+  const ses = $("#session .level i");
+  if (ses) put(ses, lv.ses.x);
+  const b = clamp(lv.boost.x, 0, 1).toFixed(2);
+  if (b !== shownBoost) sliders.level.slab.style.setProperty("--boost", (shownBoost = b));
+  voiceLevel = clamp(lv.out.x, 0, 1);
+});
+
+/* ---------- the field behind it all ----------
+   Calmer than on the design board: low isolation ruffles the sheet but never shouts. */
+const fl = { calm: spring(0.45), on: spring(1), gain: spring(0.5), warm: spring(0) };
+let field = null, minimised = false, drawEvery = 1, turn = 0;
+const canvas = $("#stage");
+function makeField() {
+  try {
+    field = new Field(canvas, 0.55);
+    field.v.Z = 1.25; field.v.T = 31;
+    field.size(innerWidth, innerHeight);
+    document.documentElement.classList.remove("nogl");
+  } catch (e) {
+    console.warn(e);
+    field = null;
+    document.documentElement.classList.add("nogl");
+  }
+}
+makeField();
+canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); field = null; document.documentElement.classList.add("nogl"); });
+canvas.addEventListener("webglcontextrestored", makeField);
+let lastLook = "";
+function drawField(dt, force) {
+  if (!field) return;
+  const v = field.v, s = snap;
+  if (s) {
+    const st = s.settings, noise = s.settings.bypass ? 1 : 1 - st.strength / 100;
+    fl.calm.to = 1 - 0.5 * noise;
+    fl.on.to = s.state === "muted" || s.state === "no_mic" ? 0 : 1;
+    fl.gain.to = clamp((st.output_gain_db + 12) / 24, 0, 1);
+    fl.warm.to = clamp((st.tone_mid_db + st.tone_low_db - st.tone_high_db) / 8, -1, 1);
+  }
+  Object.values(fl).forEach((x) => step(x, dt, 1.9));
+  const live = clamp(lv.in.x, 0, 1), on = clamp(fl.on.x, 0, 1);
+  if (!still) v.T += dt * (0.03 + 0.97 * on) * (0.5 + (1 - fl.calm.x) * 0.9) * (1 + live * 0.7);
+  v.C = clamp(fl.calm.x, 0, 1); v.LI = 0.6 + fl.gain.x * 0.6; v.TE = fl.warm.x * 0.7; v.ON = on; v.L = still ? 0 : live * 0.8;
+  v.MX = lamp.x.x / innerWidth; v.MY = 1 - lamp.y.x / innerHeight; v.MZ = still ? 0 : clamp(lamp.on.x, 0, 1) * 0.8; v.H = lamp.hot.x;
+  if (still) {                                /* a still picture, painted again only when it changes */
+    const look = [v.C, v.LI, v.TE, v.ON].map((n) => n.toFixed(3)).join();
+    if (look === lastLook && !force) return;
+    lastLook = look;
+  } else if (!force && ++turn % drawEvery) return;
+  field.draw(still ? 0.37 : undefined);
+}
+
+/* ---------- one clock ----------
+   60 a second at most, half that when another window has the focus, and after ten seconds
+   without it the field stops: the controls then move only as frames arrive. Nothing runs
+   while the window is hidden or minimised. */
+let raf = 0, last = 0, slow = 0, touched = performance.now();
+const visible = () => !document.hidden && !minimised && innerWidth > 0;
+const watched = (now) => document.hasFocus() || now - touched < 10000;
+function advance(dt) { tickers.forEach((f) => f(dt)); refit = false; }
+function loop(now) {
+  raf = 0;
+  if (!visible() || !watched(now)) return;
+  raf = requestAnimationFrame(loop);
+  const gap = now - last;
+  if (gap < (document.hasFocus() ? 15.5 : 31)) return;
+  last = now;
+  const dt = clamp(gap / 1000, 0.001, 0.05);
+  advance(dt);
+  drawField(dt);
+  if (!document.hasFocus() || gap > 500) return;
+  slow = clamp(slow + (gap > 30 ? 1 : -0.5), 0, 60);
+  if (slow < 45 || !field) return;
+  slow = 0;                                   /* drop resolution first, then every other picture */
+  if (field.res > 0.2) { field.res *= 0.75; field.size(innerWidth, innerHeight); } else drawEvery = Math.min(4, drawEvery * 2);
+}
+function wake() { touched = performance.now(); if (!raf && visible()) raf = requestAnimationFrame(loop); }
+["pointermove", "pointerdown", "keydown", "focus"].forEach((t) => addEventListener(t, wake, { passive: true }));
+document.addEventListener("visibilitychange", wake);
+addEventListener("resize", () => {
+  refit = true;
+  if (!innerWidth) return;
+  if (field) { field.size(innerWidth, innerHeight); drawField(0.001, true); }
+  wake();
+});
+document.fonts.ready.then(() => (refit = true));
+wake();
+
+/* ---------- a frame from the app ---------- */
+let lastFrame = performance.now();
+window.nabra = {
+  frame(f, min = false, max = false) {
+    maximised(max);
+    const now = performance.now(), dt = clamp((now - lastFrame) / 1000, 0.001, 0.2);
+    lastFrame = now;
+    if (min !== minimised) { minimised = min; if (!min) wake(); }
+    snap = f.snap;
+    (f.toasts || []).forEach(toast);
+    if (!visible()) return;
+    renderTop(snap, f);
+    presets(snap);
+    for (const k in sliders) sliders[k].sync(snap.settings[DEFS[k].key] ?? DEFS[k].rest);
+    renderAsk(snap);
+    check("#byp", snap.settings.bypass);
+    setText($("#hk-b"), snap.settings.hotkey_bypass || "");
+    renderGuard(snap, f);
+    renderApps(snap);
+    renderSettings(snap, f);
+    renderSetup("cable", f.cable_setup, "جهّز المايك");
+    renderSession(f.session);
+    renderOver(f);
+    readLevels(snap);
+    if (!raf) { if (watched(now)) raf = requestAnimationFrame(loop); else advance(dt); }
+  },
+};

@@ -2,218 +2,132 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>نبرة · تنظيف صوت المايك لحظيًا على ويندوز</title>
-<meta name="description" content="نبرة برنامج ويندوز يشيل الضجة وصوت لوحة المفاتيح من مايكك وهو شغّال، ويطلع لك مايك جديد اسمه «نبرة» تختاره في ديسكورد. مجاني.">
-<meta name="theme-color" content="#111210">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>نبرة · نبرتك، بهدوء</title>
+<meta name="description" content="برنامج ويندوز مجاني يشيل الضجة وصوت الكيبورد من مايكك وأنت تتكلم، ويهدّي الأصوات العالية قبل ما توصل سماعتك.">
+<meta name="theme-color" content="#05090D">
+<meta property="og:title" content="نبرة · نبرتك، بهدوء">
+<meta property="og:description" content="برنامج ويندوز مجاني يشيل الضجة من مايكك وأنت تتكلم.">
+<meta property="og:image" content="https://ldo2x.github.io/nabra/og.jpg">
+<meta property="og:url" content="https://ldo2x.github.io/nabra/">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="fonts/fonts.css">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="preload" href="app/fonts/Beiruti.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 
-<header class="top">
-  <div class="wrap bar">
-    <a class="mark" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>نبرة</span></a>
-    <nav aria-label="الصفحة">
-      <a href="#demo">جرّب الصوت</a>
-      <a href="#setup">التركيب</a>
-      <a href="#spec">المواصفات</a>
-    </nav>
+<nav class="nav" aria-label="أقسام الصفحة">
+  <a class="nav-home" href="#top" aria-label="نبرة، أول الصفحة"><i data-word="wordSmall"></i></a>
+  <div class="nav-links">
+    <a class="lit quiet" href="#window"><span>البرنامج</span></a>
+    <a class="lit quiet" href="#guard"><span>حماية السمع</span></a>
+    <a class="lit quiet" href="#setup"><span>التركيب</span></a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="hero-word"><i data-word="word" data-live></i></div>
+  <div class="hero-foot">
+    <div class="hero-say">
+      <h1>نبرتك، بهدوء</h1>
+      <p>برنامج ويندوز يشيل الضجة وصوت الكيبورد من مايكك وأنت تتكلم، ويترك كلامك مثل ما هو.</p>
+      <div class="get">
+        <a class="btn bright lit" data-get href="https://github.com/ldo2x/nabra/releases/latest"><span>حمّل نبرة</span></a>
+        <small>مجانية، نسخة تجريبية<br>ويندوز 10 و11</small>
+      </div>
+    </div>
+    <div class="player lit" id="ab" role="group" aria-label="اسمع الفرق">
+      <div class="player-top">
+        <button class="play" id="ab-play" aria-label="شغّل"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.2v13.6L19 12z"/><path class="i-stop" d="M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z"/></svg></button>
+        <div class="seg lit" id="ab-seg" role="radiogroup" aria-label="الصوت"><button role="radio" data-v="before">قبل نبرة</button><button role="radio" data-v="after">بعد نبرة</button></div>
+      </div>
+      <canvas class="wave" id="ab-wave" role="slider" tabindex="0" aria-label="موضع التشغيل" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+      <p class="hint" id="ab-msg" role="status">تسجيل فيه كيبورد ومروحة. شغّله وبدّل وهو شغّال.</p>
+    </div>
   </div>
 </header>
 
 <main>
 
-<!-- opening -->
-<section class="open wrap">
-  <div class="g">
-    <div class="open-t">
-      <p class="eyebrow">برنامج ويندوز لتنظيف المايك</p>
-      <h1>صوت مايكك يطلع نظيف، وأنت تتكلم.</h1>
-      <p class="lead">نبرة تشيل الضجة وصوت لوحة المفاتيح من مايكك لحظة بلحظة، وتطلع لك مايك جديد اسمه «نبرة» تختاره في ديسكورد وأي برنامج ثاني.</p>
-      <div class="cta">
-        <a class="btn" href="https://github.com/ldo2x/nabra/releases/latest" rel="noopener">حمّل نبرة لويندوز</a>
-        <p class="note">نسخة تجريبية · ويندوز ١٠ و١١</p>
-      </div>
-    </div>
+<section id="window">
+  <div class="head">
+    <h2>هذي نافذة نبرة<span class="wide">، جرّبها</span></h2>
+    <p class="wide">بدّل القالب، حرّك العزل، وافتح «متقدم». الخلفية تهدأ كل ما زاد العزل.</p>
+    <p class="narrow">قالب جاهز، وأربع منزلقات. ومن الكمبيوتر تقدر تجرّبها هنا في الصفحة.</p>
   </div>
-
-  <figure class="shot">
-    <img src="app.webp" width="1060" height="535" alt="نافذة نبرة: منزلقات المايك والعزل والخروج، ومقابض النبرة، وقوالب الصوت وأزرار التحكم.">
-    <figcaption><span>شكل ١</span> نافذة نبرة. لقطة حقيقية من البرنامج.</figcaption>
-  </figure>
+  <div class="frame"><img src="window.webp" width="1240" height="760" alt="نافذة نبرة: القوالب ومنزلقات العزل والمايك على اليمين، والشعار يتحرك مع الصوت."></div>
 </section>
 
-<!-- A/B -->
-<section class="demo wrap" id="demo" aria-labelledby="ab-h">
-  <div class="g">
-    <div class="lab"><span class="tag">شكل ٢</span></div>
-    <div class="main">
-      <h2 id="ab-h">اسمع الفرق قبل وبعد</h2>
-      <p class="lead2">المقطع كلام عادي مع صوت كيبورد ومروحة. «بعد» طلع من محرك نبرة الحقيقي بقالب بودكاست. شغّل المقطع وبدّل بين الحالتين وهو شغّال.</p>
-
-      <div class="plate" id="ab">
-        <div class="ctl">
-          <button class="play" id="ab-play" type="button" aria-label="شغّل">
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-pause" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
-          </button>
-          <div class="seg" role="group" aria-label="الحالة">
-            <button type="button" id="ab-before" aria-pressed="true">قبل</button>
-            <button type="button" id="ab-after" aria-pressed="false">بعد</button>
-          </div>
-          <div class="time" id="ab-time">٠٠:٠٠ / ٠٠:٠٠</div>
-        </div>
-        <div class="wave" id="ab-wave-box">
-          <canvas id="ab-wave" role="slider" tabindex="0" aria-label="موضع التشغيل" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
-        </div>
-        <p class="plate-note" id="ab-msg">الموجة المرسومة هي موجة الملف اللي تسمعه الحين.</p>
+<section id="guard">
+  <div class="head">
+    <h2>سقف لأعلى صوت يوصل أذنك</h2>
+    <p>صرخة في الديسكورد أو انفجار في اللعبة، نبرة تنزّله قبل ما يوصل سماعتك.</p>
+  </div>
+  <div class="desk lit">
+    <div class="bay">
+      <div class="shots" role="group" aria-label="شغّل تسجيل عالي">
+        <button class="btn lit" data-clip="explosion"><span>انفجار</span></button>
+        <button class="btn lit" data-clip="gunshot"><span>طلقة</span></button>
+        <button class="btn lit" data-clip="scream"><span>صياح</span></button>
       </div>
-      <p class="fine">المستوى مطابق بين الحالتين عشان ما يغلب الأعلى صوتًا. اضغط على الموجة للانتقال.</p>
+      <canvas class="wave tall" id="gd-wave" role="img" aria-label="موجة التسجيل مع خط السقف"></canvas>
+      <p class="hint" id="gd-say" role="status"></p>
+    </div>
+    <div class="bay">
+      <button class="switch lit" id="gd-on" role="switch" aria-checked="true"><span>هدّي الأصوات العالية</span><i class="sw"><i></i></i></button>
+      <div class="slider" id="gd-ceil"></div>
+      <div class="slider" id="gd-vol"></div>
+      <p class="hint">التسجيلات حقيقية وعالية. نزّل صوت سماعتك قبل ما تطفي الحماية.</p>
     </div>
   </div>
 </section>
 
-<!-- features -->
-<section class="feats wrap" aria-label="ماذا تسوي نبرة">
-  <article class="feat">
-    <div class="g">
-      <h2 class="lab"><span class="no">٠١</span> المايك</h2>
-      <div class="txt">
-        <h3>الضجة تروح، وصوتك يبقى</h3>
-        <p>نبرة تشيل المراوح وصوت الكيبورد وضجة الغرفة من صوتك وأنت تتكلم، وتضبط النبرة بقالب جاهز: بودكاست، كرسبي، عميق، ناعم أو طبيعي. كل شي يشتغل على جهازك.</p>
-      </div>
-      <dl class="fact"><dt>التأخير</dt><dd>نحو <bdi dir="ltr">٦٠</bdi> ملّي ثانية</dd></dl>
-    </div>
-  </article>
-  <article class="feat">
-    <div class="g">
-      <h2 class="lab"><span class="no">٠٢</span> مايك «نبرة»</h2>
-      <div class="txt">
-        <h3>مايك جديد تختاره في ديسكورد</h3>
-        <p>بعد التركيب يظهر في ويندوز مايك اسمه «نبرة». تختاره في ديسكورد أو الألعاب، ويوصلهم صوتك بعد التنظيف بدل صوت المايك الخام.</p>
-      </div>
-      <dl class="fact"><dt>في ديسكورد</dt><dd>مدخل الصوت: «نبرة»</dd></dl>
-    </div>
-  </article>
-  <article class="feat">
-    <div class="g">
-      <h2 class="lab"><span class="no">٠٣</span> السماعة</h2>
-      <div class="txt">
-        <h3>سقف لا يتعدّاه الصوت في أذنك</h3>
-        <p>حماية السمع تحط سقف للصوت الطالع من سماعتك. أي صوت أعلى من السقف، مثل صرخة أو انفجار مفاجئ، ينضغط قبل ما يوصل أذنك. جرّبها تحت بتسجيلات حقيقية.</p>
-      </div>
-      <dl class="fact"><dt>السقف</dt><dd>من <bdi dir="ltr">−٤٠</bdi> إلى <bdi dir="ltr">٠</bdi> ديسيبل</dd></dl>
-    </div>
-  </article>
-  <article class="feat">
-    <div class="g">
-      <h2 class="lab"><span class="no">٠٤</span> التطبيقات</h2>
-      <div class="txt">
-        <h3>مستوى محفوظ لكل تطبيق</h3>
-        <p>نبرة تتذكر مستوى صوت كل تطبيق: ديسكورد مرتفع والمتصفح واطي مثلًا. وإذا غيّره ويندوز من نفسه، تردّه لك لما تضغط «ثبّت».</p>
-      </div>
-      <dl class="fact"><dt>الحفظ</dt><dd>لكل تطبيق على حدة</dd></dl>
-    </div>
-  </article>
-</section>
-
-<!-- hearing guard -->
-<section class="demo wrap" id="guard" aria-labelledby="g-h">
-  <div class="g">
-    <div class="lab"><span class="tag">شكل ٣</span></div>
-    <div class="main">
-      <h2 id="g-h">جرّب حماية السمع</h2>
-      <p class="lead2">ثلاث تسجيلات حقيقية عالية. حرّك السقف وشوف الموجة تنقص، واسمع الفرق. ما يشتغل أي صوت قبل ما تضغط.</p>
-      <p class="warn" role="note">قبل ما تضغط: خفّض صوت سماعتك. التسجيلات حادة، وخيار «بدون حماية» يشغّلها كما هي.</p>
-
-      <div class="plate" id="gd">
-        <div class="ctl">
-          <div class="clips" role="group" aria-label="التسجيل">
-            <button type="button" data-clip="explosion" aria-pressed="true">انفجار</button>
-            <button type="button" data-clip="gunshot" aria-pressed="false">طلقة</button>
-            <button type="button" data-clip="scream" aria-pressed="false">صياح</button>
-          </div>
-          <label class="tog"><input type="checkbox" id="gd-off"><span class="box" aria-hidden="true"></span><span>بدون حماية</span></label>
-        </div>
-        <div class="wave" id="gd-wave-box">
-          <canvas id="gd-wave" aria-label="موجة التسجيل مع خط السقف" role="img"></canvas>
-        </div>
-        <div class="knobs">
-          <div class="fld">
-            <label for="gd-ceil">سقف الصوت</label>
-            <input type="range" id="gd-ceil" min="-40" max="0" step="1" value="-12">
-            <output id="gd-ceil-v" for="gd-ceil"><bdi dir="ltr">−١٢</bdi> ديسيبل</output>
-          </div>
-          <div class="fld">
-            <label for="gd-vol">مستوى السماعة</label>
-            <input type="range" id="gd-vol" min="0" max="100" step="1" value="20">
-            <output id="gd-vol-v" for="gd-vol"><bdi dir="ltr">٢٠٪</bdi></output>
-          </div>
-        </div>
-        <dl class="read">
-          <div><dt>أعلى قمة في التسجيل</dt><dd id="gd-in">—</dd></div>
-          <div><dt>أعلى قمة بعد السقف</dt><dd id="gd-out">—</dd></div>
-        </dl>
-      </div>
-      <p class="fine">الموجة الفاتحة هي التسجيل الأصلي. الموجة الغامقة هي اللي تطلع بعد السقف. الخط الأخضر هو السقف.</p>
-    </div>
+<section id="more">
+  <h2 class="sr">وش تسوي نبرة بعد</h2>
+  <div class="lines">
+    <article><h3>تبعد، وصوتك يبقى قريب</h3><p>«تقريب الصوت» يرفع صوتك لما تبعد عن المايك ويخليه على مستوى واحد. وأنت تحدد قوته.</p></article>
+    <article><h3>مايك باسم نبرة</h3><p>يظهر في ويندوز مايك اسمه «نبرة». تختاره في ديسكورد أو اللعبة، ويوصلهم صوتك نظيف.</p></article>
+    <article><h3>ما تغيّر أجهزتك</h3><p>إذا عندها اقتراح تسألك، وأنت تقول نعم أو لاحقًا. المايك والسماعة يبقون مثل ما اخترتهم.</p></article>
+    <article><h3>كل تطبيق ومستواه</h3><p>ديسكورد مرتفع والمتصفح واطي، ونبرة تتذكرهم حتى بعد إعادة التشغيل.</p></article>
   </div>
 </section>
 
-<!-- setup -->
-<section class="setup wrap" id="setup" aria-labelledby="s-h">
-  <div class="g">
-    <h2 class="lab" id="s-h">التركيب</h2>
-    <ol class="steps">
-      <li><span class="n">١</span><div><h3>حمّل نبرة</h3><p>حمّل الملف من صفحة الإصدارات وشغّله. يثبّت نبرة ويضيفها لقائمة ابدأ.</p></div></li>
-      <li><span class="n">٢</span><div><h3>اضغط «جهّز المايك»</h3><p>نبرة تحمّل الكيبل الصوتي الوهمي، وتتأكد من توقيعه، وتثبّته. توافق على رسالة واحدة من ويندوز.</p></div></li>
-      <li><span class="n">٣</span><div><h3>اختر «نبرة» في ديسكورد</h3><p>من الإعدادات، الصوت والفيديو، اختر مايك الإدخال «نبرة». وطفّ كتم الضجة وإلغاء الصدى والتحكم التلقائي بالمستوى، لأن نبرة تسويها بدالهم.</p></div></li>
-    </ol>
-  </div>
-  <div class="g again">
-    <div class="main">
-      <a class="btn" href="https://github.com/ldo2x/nabra/releases/latest" rel="noopener">حمّل نبرة لويندوز</a>
-    </div>
-  </div>
+<section id="setup">
+  <h2>التركيب</h2>
+  <ol class="steps">
+    <li><h3>حمّلها وشغّلها</h3><p>ملف واحد يثبّت كل شي. ويندوز ممكن يقول إن الناشر غير معروف، لأن نبرة جديدة وما عليها شهادة ناشر.</p></li>
+    <li><h3>اضغط «جهّز المايك»</h3><p>نبرة تحمّل الكيبل الصوتي اللي تحتاجه وتثبّته. تطلع لك رسالة من ويندوز، وافق عليها.</p></li>
+    <li><h3>اختر «نبرة» في ديسكورد</h3><p>من إعدادات الصوت، جهاز الإدخال. وطفّ عزل الضجة حق ديسكورد، نبرة تكفي.</p></li>
+  </ol>
 </section>
 
-<!-- spec -->
-<section class="spec wrap" id="spec" aria-labelledby="sp-h">
-  <div class="g">
-    <h2 class="lab" id="sp-h">المواصفات</h2>
-    <table class="tbl">
-      <tbody>
-        <tr><th scope="row">معدّل العيّنة</th><td><bdi dir="ltr">٤٨</bdi> ألف هرتز</td></tr>
-        <tr><th scope="row">التأخير</th><td>نحو <bdi dir="ltr">٦٠</bdi> ملّي ثانية (بين <bdi dir="ltr">٥٠</bdi> و<bdi dir="ltr">٧٠</bdi> في القياس)</td></tr>
-        <tr><th scope="row">نموذج الضجة</th><td class="lat" dir="ltr" lang="en">DeepFilterNet3</td></tr>
-        <tr><th scope="row">حمل المعالج</th><td>أقل من <bdi dir="ltr">١</bdi>٪ من نواة واحدة</td></tr>
-        <tr><th scope="row">النظام</th><td>ويندوز <bdi dir="ltr">١٠</bdi> و<bdi dir="ltr">١١</bdi></td></tr>
-        <tr><th scope="row">الحجم</th><td>نحو <bdi dir="ltr">٤٢</bdi> ميغابايت</td></tr>
-        <tr><th scope="row">الخصوصية</th><td>الصوت يبقى على جهازك</td></tr>
-        <tr><th scope="row">السعر</th><td>مجاني</td></tr>
-      </tbody>
-    </table>
-  </div>
+<section id="facts">
+  <dl class="facts">
+    <div><dt>صوتك</dt><dd>يتنظف على جهازك وما يطلع منه</dd></div>
+    <div><dt>التأخير</dt><dd>حوالي 60 جزء من ألف من الثانية</dd></div>
+    <div><dt>العزل</dt><dd>نموذج <bdi lang="en">DeepFilterNet3</bdi>، وما يحتاج كرت شاشة</dd></div>
+    <div><dt>الحجم</dt><dd>حوالي <span data-size>43</span> ميغابايت</dd></div>
+  </dl>
+</section>
+
+<section class="last" id="get">
+  <p>اضبط نبرتك</p>
+  <a class="btn bright lit" data-get href="https://github.com/ldo2x/nabra/releases/latest"><span>حمّل نبرة</span></a>
+  <small data-ver></small>
 </section>
 
 </main>
 
-<footer class="foot">
-  <div class="wrap">
-    <div class="g">
-      <div class="f-id">
-        <span class="f-name" dir="ltr" lang="en">ldo2x</span>
-        <span class="f-ver">نسخة تجريبية</span>
-      </div>
-      <div class="f-links">
-        <a class="lat" dir="ltr" lang="en" href="https://github.com/ldo2x/nabra">github.com/ldo2x/nabra</a>
-        <a href="sounds/CREDITS.md">المصادر</a>
-      </div>
-    </div>
-  </div>
+<footer>
+  <i data-word="wordSmall"></i>
+  <div><a href="https://github.com/ldo2x/nabra">الملاحظات والخصوصية</a><a href="sounds/CREDITS.md">مصادر الأصوات</a><a href="https://github.com/ldo2x" lang="en" dir="ltr">ldo2x</a></div>
 </footer>
 
-<script src="site.js?v=7"></script>
+<script src="app/logo.js"></script>
+<script src="app/field.js"></script>
+<script src="app/controls.js"></script>
+<script src="site.js?v=10"></script>
 </body>
 </html>

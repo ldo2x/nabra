@@ -1,274 +1,312 @@
 "use strict";
-// Nabra site. Two demos built on real recordings; nothing is synthesized.
-// A/B: two time-aligned files play together, a gain crossfade switches between them.
-// Hearing guard: WebAudio limiter (ratio 20, knee 0, attack 1 ms) then a hard clamp.
-(function () {
-  const $ = (s, r = document) => r.querySelector(s);
-  const AC = window.AudioContext || window.webkitAudioContext;
-  const ar = s => String(s).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[d]).replace(".", "٫");
-  const mmss = t => { t = Math.max(0, Math.floor(t)); return ar(String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0")); };
-  const tHtml = (a, b) => '<bdi dir="ltr">' + mmss(a) + '</bdi> / <bdi dir="ltr">' + mmss(b) + "</bdi>";
-  const dbHtml = db => '<bdi dir="ltr">' + (db <= -90 ? "−∞" : (db < 0 ? "−" : db > 0 ? "+" : "") + ar(Math.abs(db).toFixed(1))) + "</bdi> ديسيبل";
-  const toDb = v => 20 * Math.log10(Math.max(v, 1e-6));
-  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+/* The Nabra page. Light, spring, logo and sliders come from app/controls.js, the same code the window runs.
+   Every sound is a recording (sounds/CREDITS.md), and nothing plays before a click. */
+const root = document.documentElement;
+$$(".lit").forEach(light);
 
-  // ---- loading and decoding (no gesture needed: offline context) ----------------------------
-  const cache = {};
-  function load(url) {
-    if (!cache[url]) {
-      cache[url] = fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-        .then(b => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 48000).decodeAudioData(b));
+/* ---------- sound ---------- */
+const AC = window.AudioContext || window.webkitAudioContext;
+const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+let ctx = null;
+const audio = () => { ctx ??= new AC(); if (ctx.state === "suspended") ctx.resume(); return ctx; };
+const clips = {};
+const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3`)
+  .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+  .then((b) => new OAC(1, 1, 48000).decodeAudioData(b))
+  .catch((e) => { delete clips[n]; throw e; }));
+/* loudness of what is playing now, 0 to 1 */
+function ear(an) {
+  const buf = new Float32Array(an.fftSize);
+  return () => { an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); return m; };
+}
+const near = (el, fn) => new IntersectionObserver((es, io) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); fn(); } }, { rootMargin: "600px" }).observe(el);
+
+/* ---------- waves ---------- */
+const BAR = 3, GAP = 2;
+function fit(cv) {
+  const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(cv.clientWidth * d), ht = Math.round(cv.clientHeight * d);
+  if (cv.width !== w || cv.height !== ht) { cv.width = w; cv.height = ht; }
+  return { c: cv.getContext("2d"), w, ht, d };
+}
+function peaks(data, n) {
+  const out = new Float32Array(n), k = data.length / n;
+  for (let i = 0; i < n; i++) { let m = 0; for (let j = Math.floor(i * k), e = Math.floor((i + 1) * k); j < e; j++) m = Math.max(m, Math.abs(data[j])); out[i] = m; }
+  return out;
+}
+const count = (cv) => Math.max(1, Math.floor(cv.clientWidth / (BAR + GAP)));
+function bars(c, n, d, ht, color, at) {
+  c.fillStyle = color; c.beginPath();
+  for (let i = 0; i < n; i++) { const y = Math.max(1.5 * d, at(i) * ht * 0.48); c.roundRect(i * (BAR + GAP) * d, ht / 2 - y, BAR * d, y * 2, 1.5 * d); }
+  c.fill();
+}
+
+/* ---------- before and after ----------
+   Two takes of one recording run on one clock; the switch only crossfades them. */
+const ab = { which: "before", used: false, on: false, off: 0, level: () => 0 };
+{
+  const box = $("#ab"), cv = $("#ab-wave"), msg = $("#ab-msg"), mix = spring(0);
+  let buf = null, src = null, gain = null, t0 = 0, dur = 1, pk = null, drawn = "";
+  const pos = () => (ab.on ? (ctx.currentTime - t0) % dur : ab.off);
+  const ready = () => Promise.all([load("before"), load("after")]).then((b) => { buf ??= b; dur = Math.min(b[0].duration, b[1].duration); });
+  const stopSrc = () => { src?.forEach((s) => s.stop()); src = null; };
+  function start(at) {
+    stopSrc();
+    const c = audio();
+    if (!gain) {
+      const an = c.createAnalyser(); an.fftSize = 1024; an.connect(c.destination);
+      ab.level = ear(an);
+      gain = [0, 1].map(() => { const g = c.createGain(); g.connect(an); return g; });
     }
-    return cache[url];
+    gain.forEach((g, i) => { g.gain.cancelScheduledValues(0); g.gain.value = +(i === (ab.which === "after" ? 1 : 0)) * 0.85; });
+    src = buf.map((b, i) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopEnd = dur; s.connect(gain[i]); s.start(0, at); return s; });
+    t0 = c.currentTime - at;
   }
-  function lazy(el, fn) {
-    if (!("IntersectionObserver" in window)) { fn(); return; }
-    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); fn(); } }, { rootMargin: "400px" });
-    io.observe(el);
+  ab.play = async (on) => {
+    if (on === ab.on) return;
+    if (on) {
+      audio();
+      try { await ready(); } catch { msg.textContent = "ما تحمّل التسجيل. تأكد من النت وجرّب مرة ثانية."; return; }
+      if (ab.on) return;
+      guard.stop(); ab.used = true; start(ab.off); ab.on = true;
+    } else { ab.off = pos(); ab.on = false; stopSrc(); }
+    box.classList.toggle("on", on);
+    $("#ab-play").setAttribute("aria-label", on ? "أوقف" : "شغّل");
+  };
+  const seek = (f) => { ab.off = clamp(f, 0, 0.999) * dur; if (ab.on) start(ab.off); };
+  $("#ab-play").onclick = () => ab.play(!ab.on);
+  const at = (e) => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width); };
+  let drag = false;
+  cv.addEventListener("pointerdown", (e) => { if (e.button || !buf) return; cv.setPointerCapture(e.pointerId); drag = true; at(e); });
+  cv.addEventListener("pointermove", (e) => drag && at(e));
+  ["pointerup", "pointercancel"].forEach((t) => cv.addEventListener(t, () => (drag = false)));
+  cv.addEventListener("keydown", (e) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (d) seek((((pos() + d) % dur) + dur) % dur / dur); else if (e.key === " ") ab.play(!ab.on); else return;
+    e.preventDefault();
+  });
+
+  /* the switch: the ink moves and leans to the pointer, as in the window */
+  const seg = $("#ab-seg"), btns = $$("button", seg), ink = h("i", "ink"), X = spring(0), lean = spring(0);
+  seg.append(ink);
+  const pick = (v) => {
+    ab.which = v; ab.used = true; mix.to = v === "after" ? 1 : 0;
+    btns.forEach((b) => { const me = b.dataset.v === v; b.setAttribute("aria-checked", me); b.tabIndex = me ? 0 : -1; });
+    gain?.forEach((g, i) => g.gain.setTargetAtTime(i === mix.to ? 0.85 : 0, ctx.currentTime, 0.02));
+  };
+  btns.forEach((b, i) => {
+    b.onclick = () => pick(b.dataset.v);
+    b.onkeydown = (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); const o = btns[1 - i]; pick(o.dataset.v); o.focus(); } };
+  });
+  pick("before"); ab.used = false;
+  seg._lit.each = (x, y, r, over) => {
+    const lx = x - r.left;
+    lean.to = over ? clamp((lx - X.x - seg.clientWidth / 4) * 0.05, -5, 5) : 0;
+    ink.style.setProperty("--ix", (lx - X.x).toFixed(1) + "px"); ink.style.setProperty("--iy", (y - r.top - 5).toFixed(1) + "px");
+    btns.forEach((b) => b.style.setProperty("--n", over ? clamp(1 - Math.abs(lx - b.offsetLeft - b.offsetWidth / 2) / b.offsetWidth, 0, 1).toFixed(2) : 0));
+  };
+  let placed = false;
+  tick((dt) => {
+    const b = btns[mix.to];
+    X.to = b.offsetLeft; if (!placed || refit) { X.x = X.to; placed = true; }
+    step(X, dt); step(lean, dt); step(mix, dt, 1.3);
+    ink.style.width = (b.offsetWidth + Math.abs(lean.x)).toFixed(1) + "px";
+    ink.style.transform = `translateX(${(X.x + Math.min(0, lean.x)).toFixed(1)}px)`;
+
+    const n = count(cv), key = [n, pos().toFixed(2), mix.x.toFixed(3), !!buf].join();
+    if (key === drawn) return;
+    drawn = key;
+    const { c, w, ht, d } = fit(cv);
+    c.clearRect(0, 0, w, ht);
+    if (!buf) return bars(c, n, d, ht, "rgba(143,158,168,.35)", () => 0);
+    if (pk?.[0].length !== n) pk = buf.map((b) => peaks(b.getChannelData(0), n));
+    const y = (i) => pk[0][i] + (pk[1][i] - pk[0][i]) * clamp(mix.x, 0, 1), p = pos() / dur;   /* one wave turns into the other */
+    bars(c, n, d, ht, "rgba(143,158,168,.5)", y);
+    c.save(); c.beginPath(); c.rect(0, 0, p * w, ht); c.clip(); bars(c, n, d, ht, "#F3F5F6", y); c.restore();
+    c.fillStyle = "#fff"; c.fillRect(clamp(p * w - d, 0, w - 2 * d), 0, 2 * d, ht);
+    cv.setAttribute("aria-valuenow", Math.round(p * 100));
+  });
+  ready().catch(() => {});
+  /* it loops, so it stops when its button is off the screen */
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) { ab.play(false); if (ab.used) { pick("after"); } } }).observe(box);
+}
+
+/* ---------- hearing guard ----------
+   A 20:1 limiter, then a hard clamp at the ceiling. The dark wave is the recording, the light one what comes out. */
+const guard = { hit: 0, stop() {} };
+{
+  const cv = $("#gd-wave"), say = $("#gd-say"), sw = $("#gd-on"), btns = $$("[data-clip]");
+  const S = { clip: "explosion", on: true, ceil: -12, vol: 20 };
+  let buf = null, out = null, pkIn = null, pkOut = null, play = null, dirty = true, job = 0, wait = 0;
+  const cap = spring(1);
+  const top = () => (S.on ? 10 ** (S.ceil / 20) : 1);
+  const curve = () => { const k = top(), a = new Float32Array(4097); for (let i = 0; i < 4097; i++) a[i] = clamp(i / 2048 - 1, -k, k); return a; };
+  const loud = () => (S.vol / 100) ** 2;
+  function chain(c, s) {
+    const co = c.createDynamicsCompressor(), ws = c.createWaveShaper();
+    co.knee.value = 0; co.attack.value = 0.001; co.release.value = 0.1;
+    s.connect(co); co.connect(ws);
+    const set = () => { co.threshold.value = S.on ? S.ceil : 0; co.ratio.value = S.on ? 20 : 1; ws.curve = curve(); };
+    set();
+    return { end: ws, set };
   }
-
-  // ---- canvas helpers ------------------------------------------------------------------------
-  function fit(cv) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr));
-    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-    return { w, h, dpr };
+  const max = (a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  async function render() {
+    if (!buf) return;
+    const me = ++job, c = new OAC(1, buf.length, buf.sampleRate), s = c.createBufferSource();
+    s.buffer = buf; chain(c, s).end.connect(c.destination); s.start();
+    const r = (await c.startRendering()).getChannelData(0);
+    if (me !== job) return;
+    out = r; pkOut = null; dirty = true;
+    const cut = Math.round(20 * Math.log10(max(buf.getChannelData(0)) / Math.max(max(out), 1e-6)));
+    say.textContent = !S.on ? "بدون حماية، يوصل أذنك كامل." : cut > 0 ? `نبرة نزّلت أعلى صوت ${cut} ديسيبل قبل ما يوصل أذنك.` : "كله تحت السقف، ما احتاج تنزيل.";
   }
-  // min/max per drawn column, from the decoded samples
-  function peaks(data, cols) {
-    const out = new Float32Array(cols * 2), step = data.length / cols;
-    for (let c = 0; c < cols; c++) {
-      let lo = 1, hi = -1;
-      const a = Math.floor(c * step), b = Math.max(a + 1, Math.floor((c + 1) * step));
-      for (let i = a; i < b && i < data.length; i++) { const v = data[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
-      out[c * 2] = lo; out[c * 2 + 1] = hi;
-    }
-    return out;
+  const changed = () => { cap.to = top(); dirty = true; play?.ch.set(); clearTimeout(wait); wait = setTimeout(render, 60); };
+  async function choose(n) {
+    S.clip = n;
+    btns.forEach((b) => b.setAttribute("aria-current", b.dataset.clip === n));
+    let b;
+    try { b = await load(n); } catch { say.textContent = "ما تحمّل التسجيل. تأكد من النت وجرّب مرة ثانية."; return false; }
+    if (S.clip !== n) return false;
+    if (buf !== b) { buf = b; out = pkIn = pkOut = null; await render(); }
+    return true;
   }
-  function bars(ctx, pk, w, h, color, from, to, gain, bw, gap) {
-    ctx.fillStyle = color;
-    const mid = h / 2, n = pk.length / 2, step = bw + gap;
-    for (let x = from; x < to; x += step) {
-      const c = Math.min(n - 1, Math.floor((x / w) * n));
-      let lo = pk[c * 2] * gain, hi = pk[c * 2 + 1] * gain;
-      const top = mid - hi * mid, bot = mid - lo * mid;
-      ctx.fillRect(x, top, bw, Math.max(1, bot - top));
-    }
+  guard.stop = () => { if (play) { play.s.onended = null; play.s.stop(); play = null; guard.hit = 0; dirty = true; } };
+  btns.forEach((b) => (b.onclick = async () => {
+    const c = audio();
+    ab.play(false); guard.stop();
+    if (!(await choose(b.dataset.clip))) return;
+    guard.stop();
+    const s = c.createBufferSource(), ch = chain(c, s), an = c.createAnalyser(), g = c.createGain();
+    s.buffer = buf; an.fftSize = 1024; g.gain.value = loud();
+    ch.end.connect(an); an.connect(g); g.connect(c.destination);
+    play = { s, ch, g, t0: c.currentTime, hear: ear(an) };
+    s.onended = () => { play = null; guard.hit = 0; dirty = true; };
+    s.start();
+  }));
+  sw.onclick = () => { S.on = !S.on; sw.setAttribute("aria-checked", S.on); ceil.el.classList.toggle("off", !S.on); ceil.el.inert = !S.on; changed(); };
+  const ceil = makeSlider($("#gd-ceil"), { label: "سقف الصوت", min: -40, max: 0, rest: -12, step: 1, signed: true, unit: "ديسيبل", send: (v) => { S.ceil = v; changed(); } });
+  makeSlider($("#gd-vol"), { label: "صوت السماعة", min: 0, max: 100, rest: 20, step: 1, unit: "بالمية", send: (v) => { S.vol = v; if (play) play.g.gain.value = loud(); } });
+  cap.x = cap.to = top();
+  tick((dt) => {
+    if (play) guard.hit = play.hear();
+    if (cap.x !== cap.to) { step(cap, dt); dirty = true; }
+    if (!dirty && !play && !refit) return;
+    dirty = false;
+    const n = count(cv), { c, w, ht, d } = fit(cv), k = clamp(cap.x, 0, 1);
+    c.clearRect(0, 0, w, ht);
+    if (!buf) return;
+    if (pkIn?.length !== n) { pkIn = peaks(buf.getChannelData(0), n); pkOut = null; }
+    if (out && pkOut?.length !== n) pkOut = peaks(out, n);
+    bars(c, n, d, ht, "rgba(98,119,133,.55)", (i) => pkIn[i]);
+    if (pkOut) bars(c, n, d, ht, "#D6DADD", (i) => Math.min(pkOut[i], k));
+    c.fillStyle = "rgba(255,255,255," + (S.on ? 0.75 : 0.15) + ")";
+    for (const y of [-1, 1]) c.fillRect(0, ht / 2 + y * k * ht * 0.48 - d / 2, w, d);
+    if (play) { c.fillStyle = "#fff"; c.fillRect(clamp((ctx.currentTime - play.t0) / buf.duration, 0, 1) * w - d, 0, 2 * d, ht); }
+  });
+  near(cv, () => choose("explosion"));
+}
+
+/* switches: the knob leans to the pointer */
+$$(".switch").forEach((b) => {
+  const knob = $(".sw", b), kx = spring(0);
+  b._lit.each = (x, y, r, over, dt) => { kx.to = over ? clamp((x - (r.left + 45)) * 0.02, -2, 3) : 0; knob.style.setProperty("--kx", step(kx, dt).toFixed(2) + "px"); };
+});
+
+/* ---------- the live window ----------
+   Wide screens get the real page of the app in a frame; phones keep the picture. */
+{
+  const box = $(".frame"), wide = matchMedia("(min-width: 1000px)");
+  const open = () => near(box, () => {
+    if (!wide.matches || $("iframe", box)) return;
+    const f = h("iframe");
+    f.title = "نافذة نبرة للتجربة"; f.src = "app/index.html";
+    f.onload = () => {
+      setTimeout(() => { box.classList.add("live"); setTimeout(() => $("img", box).setAttribute("aria-hidden", "true"), 900); }, 500);
+      /* one lamp: the page keeps following the pointer while it is over the frame */
+      f.contentWindow.addEventListener("pointermove", (e) => { const r = f.getBoundingClientRect(); aim(r.left + e.clientX, r.top + e.clientY); }, { passive: true });
+    };
+    box.append(f);
+  });
+  open(); wide.addEventListener("change", open);
+}
+
+/* ---------- headings: the weight follows the pointer down the list ---------- */
+if (!still) $$(".lines article").forEach((a) => {
+  const t = $("h3", a), w = spring(240);
+  a.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") w.to = 420; });
+  a.addEventListener("pointerleave", () => (w.to = 240));
+  tick((dt) => { if (w.x !== w.to) t.style.setProperty("--wg", step(w, dt).toFixed(0)); });
+});
+
+/* ---------- the big word under the lamp ---------- */
+{
+  const svg = $(".hero-word svg"), [bx, by, bw, bh] = LOGO.word.box.split(" ").map(Number);
+  $("defs", svg).insertAdjacentHTML("beforeend", `<radialGradient id="lamp" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="520"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#C6CDD2"/></radialGradient>`);
+  $("path", svg).setAttribute("fill", "url(#lamp)");
+  const g = $("#lamp");
+  if (!still) tick(() => {
+    if (scrollY > innerHeight) return;
+    const r = svg.getBoundingClientRect(), k = bh / r.height;
+    g.setAttribute("cx", bx + bw - (r.right - lamp.x.x) * k); g.setAttribute("cy", by + (lamp.y.x - r.top) * k); g.setAttribute("r", 200 + 420 * lamp.on.x);
+  });
+}
+
+/* ---------- the field: noisy while you hear the noise, calm once Nabra is on ---------- */
+const calm = spring(still ? 0.9 : 0.04), lvl = spring(0), dim = spring(1);
+let quietAt = still ? 0 : performance.now() + 900, t = 0;
+let sky = null;
+const sheet = $("#sky");
+function makeSky() {
+  try { sky = new Field(sheet, 0.5); sky.v.Z = 1.35; sky.size(innerWidth, innerHeight); root.classList.remove("nogl"); }
+  catch (e) { console.warn(e); sky = null; root.classList.add("nogl"); }
+}
+makeSky();
+sheet.addEventListener("webglcontextlost", (e) => { e.preventDefault(); sky = null; root.classList.add("nogl"); });
+sheet.addEventListener("webglcontextrestored", makeSky);
+let frameNo = 0;
+tick((dt) => {
+  t += dt;
+  const heard = ab.on ? ab.level() : 0, breath = 0.1 + 0.08 * Math.sin(t * 1.3);
+  lvl.to = clamp(heard * 1.6, 0, 1) || (still ? 0 : breath);
+  step(lvl, dt, lvl.to > lvl.x ? 0.4 : 1.2);
+  voiceLevel = clamp(lvl.x, 0, 1);
+  calm.to = guard.hit ? 0.92 - guard.hit * 0.8 : performance.now() < quietAt ? 0.04 : ab.used && ab.which === "before" ? 0.12 : 0.94;
+  step(calm, dt, guard.hit ? 0.5 : 1.9);
+  dim.to = 1 - 0.7 * clamp(scrollY / (innerHeight * 0.85), 0, 1);
+  step(dim, dt);
+  if (!sky) return;
+  const v = sky.v;
+  if (!still) v.T += dt * (0.55 + (1 - calm.x) * 1.1) * (1 + lvl.x * 0.5);
+  v.C = clamp(calm.x, 0, 1); v.L = Math.max(lvl.x * 0.8, guard.hit); v.LI = 0.98 * dim.x + guard.hit * 0.25;
+  v.MX = lamp.x.x / innerWidth; v.MY = 1 - lamp.y.x / innerHeight; v.H = lamp.hot.x;
+  v.MZ = still ? 0 : clamp(lamp.on.x, 0, 1) * (0.45 + 0.55 * dim.x + 0.35 * lamp.hot.x);
+  /* far down the page and untouched, every third picture is enough */
+  if (frameNo++ % (scrollY > innerHeight && lamp.on.x < 0.01 && !guard.hit ? 3 : 1) === 0) sky.draw();
+});
+
+/* ---------- one clock; the field drops resolution before it drops frames ---------- */
+let last = performance.now(), slow = 0;
+requestAnimationFrame(function loop(now) {
+  const dt = clamp((now - last) / 1000, 0.001, 0.05); last = now;
+  if (!document.hidden) {
+    tickers.forEach((f) => f(dt));
+    refit = false;
+    slow = clamp(slow + (dt > 0.021 ? 1 : -0.5), 0, 60);
+    if (slow >= 45 && sky && sky.res > 0.26) { slow = 0; sky.res *= 0.8; sky.size(innerWidth, innerHeight); }
   }
+  requestAnimationFrame(loop);
+});
+addEventListener("resize", () => { refit = true; sky?.size(innerWidth, innerHeight); });
+document.fonts.ready.then(() => (refit = true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) { ab.play(false); guard.stop(); } });
+const scrolled = () => root.classList.toggle("scrolled", scrollY > innerHeight * 0.6);
+addEventListener("scroll", scrolled, { passive: true }); scrolled();
 
-  // ======================= A/B =============================================================
-  const ab = (() => {
-    const cv = $("#ab-wave"), box = $("#ab-wave-box");
-    if (!cv || !AC) return;
-    const btnPlay = $("#ab-play"), bB = $("#ab-before"), bA = $("#ab-after"), timeEl = $("#ab-time"), msg = $("#ab-msg");
-    const S = { buf: {}, which: "before", ready: false, playing: false, off: 0, t0: 0, ctx: null, src: null, g: null, raf: 0, pk: {}, pkW: 0 };
-    const px = { bw: 2, gap: 1 };
-
-    Promise.all([load("sounds/before.mp3"), load("sounds/after.mp3")]).then(([b, a]) => {
-      S.buf = { before: b, after: a }; S.ready = true; S.dur = Math.min(b.duration, a.duration);
-      draw();
-    }).catch(() => { msg.textContent = "ما قدرت أحمّل المقطع. حدّث الصفحة وجرّب مرة ثانية."; });
-
-    const pos = () => S.playing ? ((S.ctx.currentTime - S.t0) % S.dur) : S.off;
-
-    function draw() {
-      const { w, h, dpr } = fit(cv), ctx = cv.getContext("2d");
-      ctx.clearRect(0, 0, w, h);
-      const ink = css("--ink"), faint = css("--faint"), acc = css("--acc");
-      ctx.fillStyle = css("--hair"); ctx.fillRect(0, Math.floor(h / 2), w, 1);
-      if (!S.ready) return;
-      const cols = Math.floor(w / ((px.bw + px.gap) * dpr));
-      if (S.pkW !== w) { S.pk = { before: peaks(S.buf.before.getChannelData(0), cols), after: peaks(S.buf.after.getChannelData(0), cols) }; S.pkW = w; }
-      const bw = px.bw * dpr, gap = px.gap * dpr;
-      const pk = S.pk[S.which], p = pos() / S.dur, split = Math.round(p * w);
-      bars(ctx, pk, w, h, faint, 0, w, 0.92, bw, gap);
-      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, split, h); ctx.clip();
-      bars(ctx, pk, w, h, S.which === "after" ? acc : ink, 0, w, 0.92, bw, gap);
-      ctx.restore();
-      ctx.fillStyle = ink; ctx.fillRect(Math.min(w - dpr, split), 0, dpr, h);
-      cv.setAttribute("aria-valuenow", String(Math.round(p * 100)));
-      timeEl.innerHTML = tHtml(pos(), S.dur || 0);
-    }
-
-    function tick() { draw(); if (S.playing) S.raf = requestAnimationFrame(tick); }
-
-    function start(offset) {
-      stopSources();
-      if (!S.ctx) {
-        S.ctx = new AC();
-        const m = S.ctx.createGain(); m.gain.value = 0.85; m.connect(S.ctx.destination);
-        S.g = { before: S.ctx.createGain(), after: S.ctx.createGain() };
-        S.g.before.connect(m); S.g.after.connect(m);
-      }
-      if (S.ctx.state === "suspended") S.ctx.resume();
-      S.g.before.gain.value = S.which === "before" ? 1 : 0;
-      S.g.after.gain.value = S.which === "after" ? 1 : 0;
-      S.src = ["before", "after"].map(k => {
-        const s = S.ctx.createBufferSource(); s.buffer = S.buf[k]; s.loop = true; s.loopEnd = S.dur;
-        s.connect(S.g[k]); s.start(0, offset); return s;
-      });
-      S.t0 = S.ctx.currentTime - offset;
-    }
-    function stopSources() { if (S.src) { S.src.forEach(s => { try { s.stop(); } catch (e) {} }); S.src = null; } }
-
-    function setPlaying(on) {
-      if (!S.ready) return;
-      if (on) { start(S.off); S.playing = true; cancelAnimationFrame(S.raf); tick(); }
-      else { S.off = pos(); S.playing = false; stopSources(); cancelAnimationFrame(S.raf); draw(); }
-      btnPlay.setAttribute("aria-pressed", String(on));
-      btnPlay.setAttribute("aria-label", on ? "أوقف" : "شغّل");
-    }
-    function pick(which) {
-      if (S.which === which) return;
-      S.which = which;
-      bB.setAttribute("aria-pressed", String(which === "before"));
-      bA.setAttribute("aria-pressed", String(which === "after"));
-      if (S.playing) { // crossfade on the same clock: playback never restarts
-        const t = S.ctx.currentTime, k = 0.012;
-        S.g.before.gain.setTargetAtTime(which === "before" ? 1 : 0, t, k);
-        S.g.after.gain.setTargetAtTime(which === "after" ? 1 : 0, t, k);
-      } else draw();
-    }
-    function seek(frac) {
-      frac = Math.max(0, Math.min(0.999, frac));
-      S.off = frac * S.dur;
-      if (S.playing) start(S.off); else draw();
-    }
-
-    btnPlay.addEventListener("click", () => setPlaying(!S.playing));
-    bB.addEventListener("click", () => pick("before"));
-    bA.addEventListener("click", () => pick("after"));
-    cv.addEventListener("pointerdown", e => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width); });
-    cv.addEventListener("keydown", e => {
-      const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-      if (d) { e.preventDefault(); seek((pos() + d * 1) / S.dur); }
-      else if (e.key === " " ) { e.preventDefault(); setPlaying(!S.playing); }
-    });
-    window.addEventListener("resize", () => { S.pkW = 0; draw(); });
-    draw();
-    return S;
-  })();
-
-  // ======================= hearing guard ==================================================
-  (() => {
-    const cv = $("#gd-wave");
-    if (!cv || !AC) return;
-    const ceilEl = $("#gd-ceil"), volEl = $("#gd-vol"), offEl = $("#gd-off");
-    const ceilV = $("#gd-ceil-v"), volV = $("#gd-vol-v"), inEl = $("#gd-in"), outEl = $("#gd-out");
-    const clipBtns = Array.from(document.querySelectorAll("[data-clip]"));
-    const URLS = { explosion: "sounds/explosion.mp3", gunshot: "sounds/gunshot.mp3", scream: "sounds/scream.mp3" };
-    const S = { clip: "explosion", buf: {}, ctx: null, play: null, raf: 0, out: null, tok: 0, t0: 0, pk: null, pkO: null, pkW: 0 };
-
-    // The chain, used for both live playback and the offline render that draws the output.
-    function chain(ctx, src, db, off) {
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = off ? 0 : db; comp.knee.value = 0; comp.ratio.value = off ? 1 : 20;
-      comp.attack.value = 0.001; comp.release.value = 0.1;
-      const ws = ctx.createWaveShaper(); ws.curve = clampCurve(off ? 1 : Math.pow(10, db / 20)); ws.oversample = "none";
-      src.connect(comp); comp.connect(ws);
-      return { comp, ws, out: ws };
-    }
-    function clampCurve(c) {
-      const n = 4097, a = new Float32Array(n);
-      for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; a[i] = Math.max(-c, Math.min(c, x)); }
-      return a;
-    }
-
-    function render() {
-      const buf = S.buf[S.clip]; if (!buf) return;
-      const tok = ++S.tok;
-      const oc = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, buf.length, buf.sampleRate);
-      const s = oc.createBufferSource(); s.buffer = buf;
-      chain(oc, s, Number(ceilEl.value), offEl.checked).out.connect(oc.destination);
-      s.start();
-      const done = r => { if (tok !== S.tok) return; S.out = r.getChannelData(0); S.pkO = null; readouts(); draw(); };
-      const p = oc.startRendering();
-      if (p && p.then) p.then(done); else oc.oncomplete = e => done(e.renderedBuffer);
-    }
-    function maxAbs(d) { let m = 0; for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > m) m = v; } return m; }
-    function readouts() {
-      const buf = S.buf[S.clip]; if (!buf) return;
-      inEl.innerHTML = dbHtml(Math.round(toDb(maxAbs(buf.getChannelData(0))) * 10) / 10);
-      outEl.innerHTML = S.out ? dbHtml(Math.round(toDb(maxAbs(S.out)) * 10) / 10) : "—";
-    }
-
-    function draw() {
-      const buf = S.buf[S.clip];
-      const { w, h, dpr } = fit(cv), ctx = cv.getContext("2d");
-      ctx.clearRect(0, 0, w, h);
-      const ink = css("--ink"), faint = css("--faint"), acc = css("--acc");
-      const mid = h / 2;
-      ctx.fillStyle = css("--hair"); ctx.fillRect(0, Math.floor(mid), w, 1);
-      if (!buf) return;
-      const bw = 2 * dpr, gap = 1 * dpr, cols = Math.floor(w / (bw + gap));
-      if (S.pkW !== w || !S.pk || S.pkClip !== S.clip) { S.pk = peaks(buf.getChannelData(0), cols); S.pkW = w; S.pkClip = S.clip; S.pkO = null; }
-      if (!S.pkO && S.out) S.pkO = peaks(S.out, cols);
-      bars(ctx, S.pk, w, h, faint, 0, w, 0.96, bw, gap);
-      if (S.pkO) bars(ctx, S.pkO, w, h, ink, 0, w, 0.96, bw, gap);
-      // ceiling: lines at +/- ceiling, linear amplitude
-      const c = offEl.checked ? 1 : Math.pow(10, Number(ceilEl.value) / 20), y = c * 0.96 * mid;
-      ctx.fillStyle = acc;
-      if (!offEl.checked) {
-        for (const yy of [mid - y, mid + y]) for (let x = 0; x < w; x += 8 * dpr) ctx.fillRect(x, Math.round(yy), 5 * dpr, Math.max(1, dpr));
-      }
-      if (S.play) { const p = Math.min(1, (S.play.ctx.currentTime - S.t0) / buf.duration); ctx.fillStyle = ink; ctx.fillRect(Math.round(p * w), 0, dpr, h); }
-    }
-    function tick() { draw(); if (S.play) S.raf = requestAnimationFrame(tick); }
-
-    function stopPlay() {
-      if (S.play) { try { S.play.src.onended = null; S.play.src.stop(); } catch (e) {} S.play = null; }
-      cancelAnimationFrame(S.raf); draw();
-    }
-    function play() {
-      const buf = S.buf[S.clip]; if (!buf) return;
-      stopPlay();
-      if (!S.ctx) S.ctx = new AC();
-      if (S.ctx.state === "suspended") S.ctx.resume();
-      const ctx = S.ctx, src = ctx.createBufferSource(); src.buffer = buf;
-      const ch = chain(ctx, src, Number(ceilEl.value), offEl.checked);
-      const vol = ctx.createGain(); vol.gain.value = Math.pow(Number(volEl.value) / 100, 2);
-      ch.out.connect(vol); vol.connect(ctx.destination);
-      S.play = { ctx, src, ch, vol };
-      S.t0 = ctx.currentTime;
-      src.onended = () => { if (S.play && S.play.src === src) { S.play = null; cancelAnimationFrame(S.raf); draw(); } };
-      src.start();
-      tick();
-    }
-    function select(name) {
-      S.clip = name;
-      clipBtns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.clip === name)));
-      S.out = null; S.pkO = null; S.pk = null;
-      stopPlay();
-      load(URLS[name]).then(b => { S.buf[name] = b; if (S.clip === name) { readouts(); draw(); render(); } });
-    }
-    function live() {
-      if (!S.play) return;
-      const db = Number(ceilEl.value), off = offEl.checked, ch = S.play.ch, t = S.play.ctx.currentTime;
-      ch.comp.threshold.setValueAtTime(off ? 0 : db, t); ch.comp.ratio.setValueAtTime(off ? 1 : 20, t);
-      ch.ws.curve = clampCurve(off ? 1 : Math.pow(10, db / 20));
-    }
-    let deb = 0;
-    function changed() {
-      const cv0 = Number(ceilEl.value);
-      ceilV.innerHTML = '<bdi dir="ltr">' + (cv0 === 0 ? "" : "−") + ar(Math.abs(cv0)) + "</bdi> ديسيبل";
-      volV.innerHTML = '<bdi dir="ltr">' + ar(volEl.value) + "٪</bdi>";
-      live(); draw();
-      clearTimeout(deb); deb = setTimeout(render, 70);
-    }
-    ceilEl.addEventListener("input", changed);
-    offEl.addEventListener("change", () => { live(); changed(); });
-    volEl.addEventListener("input", () => {
-      volV.innerHTML = '<bdi dir="ltr">' + ar(volEl.value) + "٪</bdi>";
-      if (S.play) S.play.vol.gain.value = Math.pow(Number(volEl.value) / 100, 2);
-    });
-    clipBtns.forEach(b => b.addEventListener("click", () => {
-      if (S.clip !== b.dataset.clip) select(b.dataset.clip);
-      // a click is the only thing that makes sound
-      const go = () => play();
-      if (S.buf[b.dataset.clip]) go(); else load(URLS[b.dataset.clip]).then(buf => { S.buf[b.dataset.clip] = buf; go(); });
-    }));
-    window.addEventListener("resize", () => { S.pkW = 0; draw(); });
-    lazy($("#gd-wave-box"), () => select("explosion"));
-    draw();
-  })();
-})();
+/* ---------- the download goes straight to the newest installer ---------- */
+fetch("https://api.github.com/repos/ldo2x/nabra/releases/latest").then((r) => (r.ok ? r.json() : null)).then((r) => {
+  const a = r?.assets.find((x) => /^Nabra-Setup-.*\.exe$/.test(x.name));
+  if (!a) return;
+  $$("[data-get]").forEach((b) => (b.href = a.browser_download_url));
+  $("[data-size]").textContent = Math.round(a.size / 1e6);
+  $("[data-ver]").innerHTML = `النسخة <bdi dir="ltr"></bdi>`; $("[data-ver] bdi").textContent = r.tag_name.replace(/^v/, "");
+}).catch(() => {});
