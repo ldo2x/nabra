@@ -141,7 +141,7 @@ function makeSlider(el, d) {
   slab.append(track, name, num);
   el.replaceChildren(slab);
   Object.entries({ role: "slider", tabindex: 0, "aria-label": d.label, "aria-valuemin": d.min * mul, "aria-valuemax": d.max * mul }).forEach(([k, v]) => track.setAttribute(k, v));
-  name.setAttribute("aria-hidden", "true"); name.title = d.label; name.dir = "auto";
+  name.setAttribute("aria-hidden", "true"); name.dir = "auto";
   num.setAttribute("aria-label", "اكتب " + d.label);
   light(slab);
   let box = num, v = d.rest ?? d.min, drag = false, held = 0, shown = "", fresh = true;

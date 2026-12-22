@@ -12,9 +12,9 @@
 
 <!-- the window's own buttons, above every screen -->
 <div class="caps" id="caps">
-  <button id="w-min" aria-label="تصغير" title="تصغير"><svg viewBox="0 0 12 12"><path d="M1.5 6h9"/></svg></button>
-  <button id="w-max" aria-label="تكبير" title="تكبير"><svg viewBox="0 0 12 12"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="2"/><path class="back" d="M4 .9h4.6a2.5 2.5 0 0 1 2.5 2.5V8"/></svg></button>
-  <button id="w-close" aria-label="إغلاق، ونبرة تكمل جنب الساعة" title="إغلاق، ونبرة تكمل جنب الساعة"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
+  <button id="w-min" aria-label="تصغير"><svg viewBox="0 0 12 12"><path d="M1.5 6h9"/></svg></button>
+  <button id="w-max" aria-label="تكبير"><svg viewBox="0 0 12 12"><rect x="1.75" y="1.75" width="8.5" height="8.5" rx="2"/><path class="back" d="M4 .9h4.6a2.5 2.5 0 0 1 2.5 2.5V8"/></svg></button>
+  <button id="w-close" aria-label="إغلاق، ونبرة تكمل جنب الساعة"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
 </div>
 
 <div class="win" id="win">
@@ -22,33 +22,78 @@
     <i class="bar-word" data-word="wordSmall"></i>
     <p class="status" aria-live="polite"><i class="dot" id="dot"></i><span id="state"></span><bdi id="micname"></bdi></p>
     <button class="btn small lit bright" id="upd" hidden><span></span></button>
-    <button class="btn small lit" id="adv" aria-expanded="false" aria-controls="drawer"><span>متقدم</span></button>
+    <button class="btn small lit" id="people" aria-expanded="false" aria-controls="drawer" hidden><span>المستخدمين</span></button>
     <button class="btn small lit" id="gear" aria-expanded="false" aria-controls="drawer"><span>الإعدادات</span></button>
   </header>
 
   <div class="body">
-    <main class="controls">
+    <div class="column">
+    <nav class="tabs" id="tabs" role="tablist" aria-label="الصفحات">
+      <button role="tab" id="tab-mic" aria-controls="page-mic" data-page="mic">المايك</button>
+      <button role="tab" id="tab-ear" aria-controls="page-ear" data-page="ear">الاستماع</button>
+      <i class="tab-ink"></i>
+    </nav>
+    <main class="controls" id="page-mic" role="tabpanel" aria-labelledby="tab-mic" data-on="mic">
       <div class="seg lit"><div class="seg-in" id="presets" role="radiogroup" aria-label="القوالب"></div></div>
       <div class="sliders">
         <div class="slider" data-k="nr"></div>
-        <div class="slider" data-k="in"></div>
         <div class="slider" data-k="level"></div>
-        <p class="help" id="level-help">يرفع صوتك لما تبعد، ويخليه على مستوى واحد</p>
         <div class="slider" data-k="out"></div>
       </div>
-      <button class="btn bright lit big" id="mute" aria-pressed="false"><span>كتم</span><kbd id="hk-m"></kbd></button>
+      <div class="acts">
+        <p class="help" id="hear-help" role="status"></p>
+        <button class="btn bright lit big" id="hear" aria-pressed="false" aria-describedby="hear-help"><span>اسمع نبرتك</span></button>
+        <button class="btn lit big" id="mute" aria-pressed="false"><span>كتم</span><kbd id="hk-m"></kbd></button>
+      </div>
     </main>
+    <main class="controls" id="page-ear" role="tabpanel" aria-labelledby="tab-ear" data-on="ear" hidden>
+      <div class="ear">
+        <button class="switch lit" id="guard" role="switch"><span>هدّي الأصوات العالية</span><i class="sw"><i></i></i></button>
+        <p class="help" id="guard-stat" role="status"></p>
+      </div>
+        <div class="setup" id="guard-box" hidden>
+          <p class="help">الحماية تحتاج جهاز صوت وهمي ثاني، غير جهاز المايك. اضغط الزر وأنا أحمّله. يطلع لك مثبّت وأيضًا رسالة من ويندوز، وافق عليهم.</p>
+          <div class="prog" id="guard-prog" hidden><i></i></div>
+          <p class="help" id="guard-status" role="status" hidden></p>
+          <div class="row">
+            <button class="btn small bright lit" id="guard-setup"><span></span></button>
+            <button class="btn small bright lit" id="guard-restart" hidden><span>أعد التشغيل الحين</span></button>
+          </div>
+        </div>
+      <div id="guard-body">
+        <div class="slider" data-k="ceil"></div>
+        <div class="slider" data-k="sharp"></div>
+        <label class="lab" for="gout">السماعة</label>
+        <select class="field" id="gout"></select>
+        <button class="btn small lit" id="guard-rename" hidden><span>سمِّ السماعة نبرة</span></button>
+      </div>
+      <div class="acts" id="guard-tests">
+        <p class="help">جرّب الحماية بصوت عالي</p>
+        <div class="row three">
+          <button class="btn lit" data-test="explosion"><span>انفجار</span></button>
+          <button class="btn lit" data-test="gunshot"><span>طلقة</span></button>
+          <button class="btn lit" data-test="scream"><span>صياح</span></button>
+        </div>
+      </div>
+    </main>
+    </div>
 
-    <section class="view" aria-label="صوتك الحين">
-      <i class="view-mark" data-word="mark" data-live></i>
+    <section class="view">
+      <i class="view-mark" data-word="mark" data-live data-on="mic"></i>
+      <div class="view-apps" data-on="ear" hidden>
+        <h2>صوت كل تطبيق</h2>
+        <div id="apps"></div>
+        <p class="help" id="apps-help"></p>
+      </div>
       <div class="foot">
-        <div class="side">
-          <button class="btn small lit" id="cal-hint" hidden><span>عاير مايكك، نص دقيقة</span></button>
+        <div class="side" data-on="ear" hidden>
+          <div class="meter"><span>صوت الجهاز</span><b><i id="m-gpk"></i></b></div>
+        </div>
+        <div class="side" data-on="mic">
           <div class="meter"><span>صوتك</span><b><i class="ghost" id="m-in"></i><i id="m-out"></i></b></div>
-          <div class="meter"><span>الضجة المشالة</span><b><i id="m-nr"></i></b></div>
         </div>
         <div class="cards">
-          <div class="ask lit" id="shared" role="note" hidden><p>صوتك ممكن يتسجّل مرتين في البث. فعّل الوضع الحصري للكيبل من إعدادات الصوت في ويندوز.</p></div>
+          <div class="ask lit" id="shared" role="note" hidden><p>صوتك ممكن يتسجّل مرتين الحين، لأن برنامج ثاني ماسك مايك نبرة. نبرة تصلحها لحالها أول ما يفضى.</p></div>
           <div class="ask lit below" id="ask" role="group" aria-labelledby="ask-t" inert>
             <p id="ask-t"></p>
             <div class="row"><button class="btn small bright lit" id="ask-yes"><span>نعم</span></button><button class="btn small lit" id="ask-no"><span>لاحقًا</span></button></div>
@@ -58,8 +103,32 @@
     </section>
 
     <aside class="drawer" id="drawer" inert>
-      <div class="drawer-in" id="pane-adv" role="group" aria-label="متقدم">
-        <h3>نبرة الصوت</h3>
+      <!-- the owner's PC only -->
+      <div class="drawer-in" id="pane-people" role="group" aria-label="المستخدمين" hidden>
+        <div class="sums" id="us-sums"></div>
+        <p class="help" id="us-say" role="status"></p>
+        <div id="us-body" hidden>
+          <h3>كم واحد يستخدمها كل يوم</h3>
+          <div class="days" id="us-days" role="img"></div>
+          <div class="days-x"><span>قبل 30 يوم</span><span>اليوم</span></div>
+          <h3>وش يستخدمون هالأسبوع</h3>
+          <div id="us-mix"></div>
+          <h3>الأجهزة</h3>
+          <p class="help">كل جهاز له رقم. اكتب اسم صاحبه إذا عرفته.</p>
+          <div id="us-list"></div>
+          <button class="btn small lit" id="us-csv"><span>افتح الأرقام في إكسل</span></button>
+        </div>
+      </div>
+
+      <div class="drawer-in" id="pane-set" role="group" aria-label="الإعدادات" hidden>
+        <label class="lab" for="micsel">المايك</label>
+        <select class="field" id="micsel"></select>
+        <button class="btn small lit" id="rename"><span></span></button>
+        <button class="switch lit" id="defmic" role="switch"><span>«نبرة» المايك الأساسي في ويندوز</span><i class="sw"><i></i></i></button>
+        <button class="switch lit" id="autostart" role="switch"><span>شغّلها مع ويندوز</span><i class="sw"><i></i></i></button>
+        <details class="group" name="set" id="g-tone">
+          <summary class="lit"><span>شكل صوتك</span><i class="chev"></i></summary>
+          <div class="group-in">
         <div class="slider" data-k="low"></div>
         <div class="slider" data-k="mid"></div>
         <div class="slider" data-k="high"></div>
@@ -72,67 +141,27 @@
           <button class="btn small bright lit" id="save-ok"><span>احفظ</span></button>
           <button class="btn small lit" id="save-cancel"><span>إلغاء</span></button>
         </div>
-
-        <h3>اختبر صوتك</h3>
+          </div>
+        </details>
+        <details class="group" name="set" id="g-more">
+          <summary class="lit"><span>أشياء أكثر</span><i class="chev"></i></summary>
+          <div class="group-in">
+        <div class="slider" data-k="in"></div>
+        <p class="help">نبرة تضبط مستوى المايك لحالها. حرّكه بس إذا احتجت.</p>
         <div class="row two">
-          <button class="btn lit" id="ab"><span>قبل / بعد</span></button>
-          <button class="btn lit" id="cal"><span>معايرة</span></button>
+          <button class="btn small lit" id="ab"><span>قارن قبل وبعد</span></button>
+          <button class="btn small lit" id="cal"><span>معايرة دقيقة</span></button>
         </div>
-        <p class="help" id="cal-help"></p>
         <button class="switch lit" id="byp" role="switch"><span>بدون معالجة<kbd id="hk-b"></kbd></span><i class="sw"><i></i></i></button>
-
-        <h3>حماية السمع</h3>
-        <button class="switch lit" id="guard" role="switch"><span>هدّي الأصوات العالية</span><i class="sw"><i></i></i></button>
-        <p class="help" id="guard-stat" role="status"></p>
-        <div id="guard-body">
-          <div class="slider" data-k="ceil"></div>
-          <div class="slider" data-k="sharp"></div>
-          <div class="meters">
-            <div class="meter"><span>صوت الجهاز</span><b><i id="m-gpk"></i></b></div>
-            <div class="meter"><span>التخفيض</span><b><i id="m-gr"></i></b></div>
-          </div>
-        </div>
-        <label class="lab" for="gout">السماعة</label>
-        <select class="field" id="gout"></select>
-        <p class="lab">جرّب صوت بنفس السقف</p>
-        <div class="row three">
-          <button class="btn small lit" data-test="explosion"><span>انفجار</span></button>
-          <button class="btn small lit" data-test="gunshot"><span>طلقة</span></button>
-          <button class="btn small lit" data-test="scream"><span>صياح</span></button>
-        </div>
-        <button class="btn small lit" id="guard-rename" hidden><span>سمِّ السماعة نبرة</span></button>
-        <div class="setup" id="guard-box" hidden>
-          <p class="help">الحماية تحتاج جهاز صوت وهمي ثاني، غير جهاز المايك. اضغط الزر وأنا أحمّله. يطلع لك مثبّت وأيضًا رسالة من ويندوز، وافق عليهم.</p>
-          <div class="prog" id="guard-prog" hidden><i></i></div>
-          <p class="help" id="guard-status" role="status" hidden></p>
-          <div class="row">
-            <button class="btn small bright lit" id="guard-setup"><span></span></button>
-            <button class="btn small bright lit" id="guard-restart" hidden><span>أعد التشغيل الحين</span></button>
-            <button class="btn small lit" id="guard-site"><span>موقع الجهاز</span></button>
-          </div>
-        </div>
-
-        <h3>مستوى التطبيقات</h3>
-        <div id="apps"></div>
-        <p class="help" id="apps-help"></p>
-      </div>
-
-      <div class="drawer-in" id="pane-set" role="group" aria-label="الإعدادات" hidden>
-        <h3>المايك</h3>
-        <select class="field" id="micsel" aria-label="المايك"></select>
-        <button class="switch lit" id="defmic" role="switch"><span>«نبرة» المايك الأساسي في ويندوز</span><i class="sw"><i></i></i></button>
-        <button class="btn small lit" id="rename"><span></span></button>
-        <h3>الاختصارات</h3>
-        <div class="pair"><label for="hk-mute">الكتم</label><input class="field ltr" id="hk-mute" autocomplete="off" spellcheck="false" aria-describedby="hk-mute-err"></div>
+        <div class="pair"><label for="hk-mute">اختصار الكتم</label><input class="field ltr" id="hk-mute" autocomplete="off" spellcheck="false" aria-describedby="hk-mute-err"></div>
         <p class="err" id="hk-mute-err" role="status"></p>
         <div class="pair"><label for="hk-bypass">بدون معالجة</label><input class="field ltr" id="hk-bypass" autocomplete="off" spellcheck="false" aria-describedby="hk-bypass-err"></div>
         <p class="err" id="hk-bypass-err" role="status"></p>
-        <h3>البرنامج</h3>
-        <button class="switch lit" id="autostart" role="switch"><span>شغّلها مع ويندوز</span><i class="sw"><i></i></i></button>
         <button class="btn small lit" id="logs"><span>افتح مجلد السجلات</span></button>
         <p class="help" id="lat"></p>
+          </div>
+        </details>
         <p class="help" id="ver"></p>
-        <p class="help">زر Esc يصغّر النافذة جنب الساعة.</p>
       </div>
     </aside>
   </div>
@@ -149,7 +178,6 @@
     <div class="row">
       <button class="btn bright lit" id="cable-setup"><span></span></button>
       <button class="btn bright lit" id="cable-restart" hidden><span>أعد التشغيل الحين</span></button>
-      <button class="btn lit" id="cable-site"><span>افتح موقع الكيبل</span></button>
     </div>
   </div>
 </div>
@@ -163,5 +191,6 @@
 <script src="field.js"></script>
 <script src="controls.js"></script>
 <script src="app.js"></script>
+<script src="tips.js"></script>
 </body>
 </html>

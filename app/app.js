@@ -3,7 +3,7 @@
    times a second, and this page answers with commands (window.ipc.postMessage). */
 const send = (cmd, arg) => window.ipc.postMessage(JSON.stringify(arg === undefined ? { cmd } : { cmd, arg }));
 const label = (id, t) => setText($(id + " span"), t);
-let snap = null;
+let snap = null, lastSent = null;
 
 /* at most one message per setting per drawn frame, however fast the hand moves */
 const waiting = new Map();
@@ -19,10 +19,10 @@ function queue(id, cmd, arg) {
 
 /* ---------- the sliders ---------- */
 const DEFS = {
-  nr: { label: "قوة العزل", key: "strength", min: 0, max: 100, rest: 70, step: 1, unit: "بالمية" },
+  nr: { label: "عزل الضجة", key: "strength", min: 0, max: 100, rest: 70, step: 1, unit: "بالمية" },
   in: { label: "مستوى المايك", key: "input_trim_db", min: -24, max: 24, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
   level: { label: "تقريب الصوت", key: "level_amount", min: 0, max: 100, rest: 0, step: 1, unit: "بالمية" },
-  out: { label: "مستوى الخروج", key: "output_gain_db", min: -12, max: 12, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
+  out: { label: "علو صوتك", key: "output_gain_db", min: -12, max: 12, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
   low: { label: "الثقل", key: "tone_low_db", min: -6, max: 6, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
   mid: { label: "الدفا", key: "tone_mid_db", min: -4, max: 4, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
   high: { label: "الوضوح", key: "tone_high_db", min: -6, max: 6, rest: 0, step: 0.5, signed: true, unit: "ديسيبل" },
@@ -36,7 +36,6 @@ $$(".slider[data-k]").forEach((el) => {
   const d = DEFS[el.dataset.k];
   sliders[el.dataset.k] = makeSlider(el, { ...d, send: (v) => queue(d.key, "Set", { key: d.key, value: v }) });
 });
-$(".track", sliders.level.el).setAttribute("aria-describedby", "level-help");
 $$(".lit").forEach(light);
 
 /* ---------- presets: one strip, the ink moves to the chosen one ---------- */
@@ -82,7 +81,7 @@ const presets = (() => {
       sig = next;
       btns = s.presets.map((p) => {
         const b = h("button", "", p.name_ar);
-        b.dataset.id = p.id; b.title = p.name_ar; b.setAttribute("role", "radio");
+        b.dataset.id = p.id; b.setAttribute("role", "radio");
         return b;
       });
       box.replaceChildren(ink, ...btns);
@@ -92,6 +91,24 @@ const presets = (() => {
     place();
   };
 })();
+
+/* ---------- two pages: the mic, and listening ---------- */
+let page = "mic";
+function openPage(id) {
+  page = id;
+  $("#win").dataset.page = id;
+  $$("[data-on]").forEach((el) => (el.hidden = el.dataset.on !== id));
+  $$("#tabs button").forEach((b) => { const on = b.dataset.page === id; b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
+  refit = true;
+  if (snap) renderTop(snap, lastSent);
+}
+$$("#tabs button").forEach((b) => (b.onclick = () => openPage(b.dataset.page)));
+$("#tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  openPage(page === "mic" ? "ear" : "mic");
+  $("#tab-" + page).focus();
+});
 
 /* ---------- status ---------- */
 const STATES = {
@@ -104,23 +121,29 @@ const STATES = {
   fallback: ["شغّالة على مايك بديل", "warn"],
 };
 function renderTop(s, f) {
-  const [text, dot] = STATES[s.state] || ["…", ""];
-  setText($("#state"), s.state === "running" && !s.mic ? "شغّالة" : text);
-  setText($("#micname"), s.mic && s.state !== "no_mic" ? s.mic.name : "");
-  $("#micname").title = s.mic ? s.mic.name : "";
+  let [text, dot] = STATES[s.state] || ["…", ""], name = s.mic && s.state !== "no_mic" ? s.mic.name : "";
+  if (s.state === "running" && !s.mic) text = "شغّالة";
+  if (page === "ear") {
+    const g = s.guard;
+    [text, dot] = g.problem ? ["حماية السمع وقفت", "warn"] : g.active ? ["حماية السمع شغّالة", "ok"] : ["حماية السمع مطفية", ""];
+    name = "";
+  }
+  setText($("#state"), text);
+  setText($("#micname"), name);
   $("#dot").className = "dot " + dot;
   $("#win").dataset.state = s.state;
   const u = f.update, upd = $("#upd");
   upd.hidden = !u;
-  if (u) { label("#upd", u.busy ? "جاري التحديث…" : "تحديث جاهز: " + u.version); upd.title = (u.notes || []).join("\n"); upd.disabled = !!u.busy; }
+  if (u) { label("#upd", u.busy ? "جاري التحديث…" : "تحديث جاهز: " + u.version); upd.disabled = !!u.busy; }
   const muted = !!s.settings.muted;
   label("#mute", muted ? "فك الكتم" : "كتم");
   $("#mute").setAttribute("aria-pressed", muted);
   setText($("#hk-m"), s.settings.hotkey_mute || "");
-  const need = !!s.mic && !s.calibrated;
-  $("#cal-hint").hidden = !need;
-  $("#cal").classList.toggle("bright", need);
-  setText($("#cal-help"), need ? "هذا المايك يحتاج معايرة، تاخذ نص دقيقة." : "المعايرة تضبط نبرة على مايكك وغرفتك، وتاخذ نص دقيقة.");
+  const hear = $("#hear"), live = !!s.listening;
+  hear.disabled = !s.can_listen;
+  hear.setAttribute("aria-pressed", live);
+  label("#hear", live ? "وقّف السماع" : "اسمع نبرتك");
+  setText($("#hear-help"), !live ? "تسمع صوتك مباشرة بعد التعديلات. ممكن يتأخر شوي، عادي." : muted ? "المايك مكتوم. فك الكتم عشان تسمع نفسك." : "تكلّم، هذا صوتك زي ما يسمعونك. وقّفها قبل ما تسجّل.");
   $("#shared").hidden = !s.cable_shared;
 }
 
@@ -209,6 +232,7 @@ function renderGuard(s, f) {
   setText(st, msg);
   st.classList.toggle("warn", !!g.problem);
   $("#guard-body").classList.toggle("dim", !g.on);
+  $("#guard-body").hidden = $("#guard-tests").hidden = !g.device;
   $$("[data-test]").forEach((b) => (b.disabled = !g.active));
   fillSelect($("#gout"), "تلقائي (السماعة قبل التشغيل)", g.outputs, g.out_id);
   $("#guard-box").hidden = g.device;
@@ -269,6 +293,50 @@ function renderApps(s) {
   }
   if ([...box.children].some((c, i) => c.dataset.app !== keys[i]) && ![...appRows.values()].some((r) => r.slider.busy)) box.append(...keys.map((k) => appRows.get(k).el));
   setText($("#apps-help"), apps.length ? "الأسماء الباهتة تطبيقات محفوظة وغير شغّالة. «ثبّت» يرجّع الصوت لو غيّره ويندوز." : "ما فيه تطبيق يشغّل صوت الحين.");
+}
+
+/* ---------- the owner's numbers (supabase/usage.sql) ---------- */
+let usageAsked = 0;
+function askUsage() {
+  usageAsked = performance.now();
+  if (!$("#us-sums").children.length) setText($("#us-say"), "أجيب الأرقام…");
+  send("Usage");
+}
+setInterval(() => { if (pane === "people" && !document.hidden && performance.now() - usageAsked > 55000) askUsage(); }, 5000);
+$("#us-csv").onclick = () => { setText($("#us-say"), "أجهّز الملف…"); send("UsageExport"); };
+const since = (s) => s < 3600 ? `قبل ${Math.max(1, Math.round(s / 60))} دقيقة` : s < 86400 ? `قبل ${Math.round(s / 3600)} ساعة` : `قبل ${Math.round(s / 86400)} يوم`;
+const ltr = (v) => `\u2066${v}\u2069`;
+const spent = (m) => m < 60 ? `${m} دقيقة` : `${Math.round(m / 60)} ساعة`;
+const DOING = { muted: "كاتم المايك", bypassed: "بدون معالجة", no_cable: "ما جهّز المايك", no_mic: "بدون مايك", silent_mic: "المايك ساكت", fallback: "على مايك بديل" };
+const presetName = (id) => id === "custom" ? "قالب خاص" : (snap.presets.find((p) => p.id === id) || {}).name_ar || id || "غير معروف";
+function renderUsage(u) {
+  if (u.exported !== undefined) { setText($("#us-say"), "انفتح الملف في برنامج الجداول"); return; }
+  setText($("#us-say"), u.error || (u.total ? "" : "ما وصل أي جهاز للحين."));
+  if (u.error) return;
+  const tile = (n, t, c = "") => h("div", c, h("b", "", String(n)), t);
+  $("#us-sums").replaceChildren(tile(u.online, "متصل الحين", "now"), tile(u.week, "آخر أسبوع"), tile(u.total, "من البداية"));
+  $("#us-body").hidden = !u.total;
+  const top = Math.max(1, ...u.days.map((d) => d.users));
+  $("#us-days").replaceChildren(...u.days.map((d) => {
+    const i = h("i"); i.style.setProperty("--h", (d.users / top) * 100 + "%");
+    i.title = `${d.day}: ${d.users} جهاز، ${spent(d.minutes)}`; return i;
+  }));
+  $("#us-days").setAttribute("aria-label", `أعلى يوم ${top} جهاز، واليوم ${u.days.at(-1).users}`);
+  const wk = u.installs.filter((x) => x.seen_secs < 604800), n = wk.length || 1;
+  const pct = (k) => `${k} من ${wk.length} (${ltr(Math.round((k / n) * 100) + "%")})`;
+  const most = (key, name) => { const c = {}; wk.forEach((x) => (c[x[key]] = (c[x[key]] || 0) + 1)); return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${name(k)} (${v})`).join("، ") || "0"; };
+  const mix = (k, v) => h("div", "mix", h("span", "", k), h("b", "", v));
+  $("#us-mix").replaceChildren(mix("القوالب", most("preset", presetName)), mix("النسخ", most("version", ltr)),
+    mix("تقريب الصوت", pct(wk.filter((x) => x.leveler).length)), mix("حماية السمع", pct(wk.filter((x) => x.guard).length)), mix("ما جهّزوا المايك", pct(wk.filter((x) => x.state === "no_cable").length)));
+  if ($("#us-list").contains(document.activeElement)) return;      /* a name is being written */
+  $("#us-list").replaceChildren(...u.installs.map((x) => {
+    const inp = h("input"), dot = h("i", "dot" + (x.online ? " ok" : ""));
+    inp.value = x.label || ""; inp.placeholder = "جهاز " + x.n; inp.maxLength = 40; inp.setAttribute("aria-label", "اسم صاحب جهاز " + x.n);
+    inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Escape") inp.value = x.label || ""; if (e.key === "Enter" || e.key === "Escape") inp.blur(); };
+    inp.onchange = () => send("UsageLabel", { id: x.id, name: inp.value.trim() });
+    return h("div", "who", h("div", "", dot, inp, h("span", "", x.online ? "متصل" : since(x.seen_secs))),
+      h("p", "", [DOING[x.state], presetName(x.preset), `شغّلها ${spent(x.minutes)}`, `نسخة ${ltr(x.version || "؟")}`, `أول مرة ${since(x.first_secs)}`].filter(Boolean).join("، ")));
+  }));
 }
 
 /* ---------- calibration and before/after ---------- */
@@ -343,12 +411,14 @@ function openPane(id) {
   pane = id;
   $("#win").classList.toggle("open", !!id);
   $("#drawer").inert = !id;
-  if (id) { $("#pane-adv").hidden = id !== "adv"; $("#pane-set").hidden = id !== "gear"; $("#drawer").scrollTop = 0; }
-  for (const b of ["adv", "gear"]) $("#" + b).setAttribute("aria-expanded", b === id);
+  if (id) { $("#pane-set").hidden = id !== "gear"; $("#pane-people").hidden = id !== "people"; $("#drawer").scrollTop = 0; }
+  if (id === "people") askUsage();
+  for (const b of ["people", "gear"]) $("#" + b).setAttribute("aria-expanded", b === id);
   refit = true;
   if (!id && from) $("#" + from).focus({ preventScroll: true });
 }
-for (const b of ["adv", "gear"]) $("#" + b).onclick = () => openPane(pane === b ? "" : b);
+for (const b of ["people", "gear"]) $("#" + b).onclick = () => openPane(pane === b ? "" : b);
+$$(".group").forEach((g) => g.addEventListener("toggle", () => { refit = true; if (g.open) g.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" }); }));
 
 function openSave(on) {
   $("#save").hidden = !on; $("#save-open").hidden = on;
@@ -397,20 +467,22 @@ addEventListener("focus", away); addEventListener("blur", away);
 function maximised(on) {
   if (root.classList.contains("maxed") === on) return;
   root.classList.toggle("maxed", on);
-  const t = on ? "استعادة" : "تكبير";
-  $("#w-max").title = t; $("#w-max").setAttribute("aria-label", t);
+  $("#w-max").setAttribute("aria-label", on ? "استعادة" : "تكبير");
 }
+
+openPage("mic");
 
 /* ---------- plain buttons ---------- */
 const on = (id, fn) => ($(id).onclick = () => snap && fn(snap));
 on("#mute", (s) => send("Mute", !s.settings.muted));
+on("#hear", (s) => send("Listen", !s.listening));
 on("#byp", (s) => send("Bypass", !s.settings.bypass));
 on("#guard", (s) => send("Guard", !s.guard.on));
 on("#autostart", (s) => send("Autostart", !s.settings.autostart));
 on("#defmic", (s) => send("DefaultMic", !s.default_mic));
-for (const [id, cmd] of [["#ab", "StartAb"], ["#cal", "StartCalibration"], ["#cal-hint", "StartCalibration"], ["#upd", "InstallUpdate"], ["#rename", "RenameMic"], ["#logs", "OpenLogs"],
-  ["#cable-setup", "SetupCable"], ["#cable-restart", "RestartWindows"], ["#cable-site", "OpenCableSite"],
-  ["#guard-setup", "SetupGuard"], ["#guard-restart", "RestartWindows"], ["#guard-site", "OpenCableSite"], ["#guard-rename", "RenameGuard"]]) $(id).onclick = () => send(cmd);
+for (const [id, cmd] of [["#ab", "StartAb"], ["#cal", "StartCalibration"], ["#upd", "InstallUpdate"], ["#rename", "RenameMic"], ["#logs", "OpenLogs"],
+  ["#cable-setup", "SetupCable"], ["#cable-restart", "RestartWindows"],
+  ["#guard-setup", "SetupGuard"], ["#guard-restart", "RestartWindows"], ["#guard-rename", "RenameGuard"]]) $(id).onclick = () => send(cmd);
 $$("[data-test]").forEach((b) => (b.onclick = () => send("GuardTest", { which: b.dataset.test })));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -428,19 +500,17 @@ function toast(t) {
 }
 
 /* ---------- live levels ---------- */
-const lv = { in: spring(0), out: spring(0), nr: spring(0), gpk: spring(0), gr: spring(0), boost: spring(0), ses: spring(0) };
+const lv = { in: spring(0), out: spring(0), gpk: spring(0), boost: spring(0), ses: spring(0) };
 const unit = (v, floor) => clamp(((v ?? -120) - floor) / -floor, 0, 1);
 function readLevels(s) {
   const muted = s.state === "muted", g = s.guard;
   lv.in.to = muted ? 0 : unit(s.input_peak_db, -54);
   lv.out.to = muted ? 0 : unit(s.output_peak_db, -54);
-  lv.nr.to = muted ? 0 : clamp((s.denoise_reduction_db || 0) / 24, 0, 1);
   lv.gpk.to = g.active ? unit(g.peak_db, -40) : 0;
-  lv.gr.to = g.active ? clamp((g.gr_db || 0) / 24, 0, 1) : 0;
   lv.boost.to = s.settings.level_amount > 0 && !muted ? clamp((s.level_gain_db || 0) / 15, 0, 1) : 0;
   lv.ses.to = sessionLevel;
 }
-const bars = [["#m-in", "in"], ["#m-out", "out"], ["#m-nr", "nr"], ["#m-gpk", "gpk"], ["#m-gr", "gr"]].map(([id, k]) => [$(id), k]);
+const bars = [["#m-in", "in"], ["#m-out", "out"], ["#m-gpk", "gpk"]].map(([id, k]) => [$(id), k]);
 let shownBoost = "";
 tick((dt) => {
   Object.values(lv).forEach((s) => step(s, dt, s.to > s.x ? 0.5 : 1.3));        /* quick rise, gentle fall */
@@ -541,9 +611,11 @@ window.nabra = {
     const now = performance.now(), dt = clamp((now - lastFrame) / 1000, 0.001, 0.2);
     lastFrame = now;
     if (min !== minimised) { minimised = min; if (!min) wake(); }
-    snap = f.snap;
+    snap = f.snap; lastSent = f;
     (f.toasts || []).forEach(toast);
     if (!visible()) return;
+    $("#people").hidden = !f.owner;
+    if (f.usage) renderUsage(f.usage);
     renderTop(snap, f);
     presets(snap);
     for (const k in sliders) sliders[k].sync(snap.settings[DEFS[k].key] ?? DEFS[k].rest);
