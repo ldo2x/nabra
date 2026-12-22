@@ -24,7 +24,7 @@
     apps: [["Discord.exe", 80, true], ["chrome.exe", 45, false], ["@system", 30, false]].map(([key, volume, lock]) => ({ key, volume, lock, saved: true, running: true })),
   };
   const idle = { phase: "idle", pct: 0, error: "" };
-  const f = { snap, session: null, toasts: [], version: "0.1.0-beta.4", update: null, cable_setup: idle, guard_setup: idle, guard_renaming: false, owner: false };
+  const f = { snap, session: null, toasts: [], version: "0.1.0-beta.5", update: null, cable_setup: idle, guard_setup: idle, guard_renaming: false, owner: false };
   const s = snap.settings, app = (a) => snap.apps.find((x) => x.key === a.app);
   const does = {
     Set: (a) => (s[a.key] = a.value),
