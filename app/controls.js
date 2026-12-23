@@ -39,6 +39,7 @@ const tick = (f) => { tickers.add(f); return () => tickers.delete(f); };
 
 /* ---------- the logo: the slits are the meter ---------- */
 let voiceLevel = 0;                           /* 0 to 1, set by app.js */
+let voiceParts = null;                        /* while the user listens: high, middle and low, 0 to 1 */
 $$("[data-word]").forEach((el, i) => {
   const L = LOGO[el.dataset.word];
   const [x, y, w, ht] = L.box.split(" ").map(Number);
@@ -54,7 +55,7 @@ $$("[data-word]").forEach((el, i) => {
     t += dt;
     lines.forEach((ln, j) => {
       const wob = 0.82 + 0.18 * Math.sin(t * (7 + j * 2.3) + j * 2);
-      s[j].to = 0.42 + clamp(voiceLevel * reach[j] * wob, 0, 0.68);
+      s[j].to = voiceParts ? 0.2 + 0.86 * voiceParts[j] : 0.42 + clamp(voiceLevel * reach[j] * wob, 0, 0.68);
       const [cx, , hw] = L.slits[j], len = (hw * step(s[j], dt)).toFixed(1);
       if (ln._len === len) return;
       ln._len = len;

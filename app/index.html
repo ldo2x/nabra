@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>نبرة</title>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <canvas id="stage" aria-hidden="true"></canvas>
@@ -42,6 +42,7 @@
       </div>
       <div class="acts">
         <p class="help" id="hear-help" role="status"></p>
+        <p class="help now" id="hear-now" hidden></p>
         <button class="btn bright lit big" id="hear" aria-pressed="false" aria-describedby="hear-help"><span>اسمع نبرتك</span></button>
         <button class="btn lit big" id="mute" aria-pressed="false"><span>كتم</span><kbd id="hk-m"></kbd></button>
       </div>
@@ -107,6 +108,10 @@
       <div class="drawer-in" id="pane-people" role="group" aria-label="المستخدمين" hidden>
         <div class="sums" id="us-sums"></div>
         <p class="help" id="us-say" role="status"></p>
+        <div id="us-reports" hidden>
+          <h3>البلاغات</h3>
+          <div id="rp-list"></div>
+        </div>
         <div id="us-body" hidden>
           <h3>كم واحد يستخدمها كل يوم</h3>
           <div class="days" id="us-days" role="img"></div>
@@ -161,6 +166,21 @@
         <p class="help" id="lat"></p>
           </div>
         </details>
+        <details class="group" name="set" id="g-report">
+          <summary class="lit"><span>بلّغ عن مشكلة</span><i class="chev"></i></summary>
+          <div class="group-in">
+            <div class="kinds" id="rp-kinds" role="group" aria-label="وش المشكلة">
+              <button class="btn small lit" data-kind="hear"><span>أسمع كهرب أو تقطيع</span></button>
+              <button class="btn small lit" data-kind="heard"><span>الناس يسمعوني غلط</span></button>
+              <button class="btn small lit" data-kind="mic"><span>المايك ما يشتغل</span></button>
+              <button class="btn small lit" data-kind="other"><span>شي ثاني</span></button>
+            </div>
+            <textarea class="field" id="rp-text" maxlength="1000" rows="4" placeholder="متى تصير؟ مثلًا: لما أحد يدخل الروم" aria-label="اشرح المشكلة"></textarea>
+            <p class="help">أرسله والمشكلة تصير. نبرة تفحص جهازك 8 ثواني، وترسل لمطوّرها كلامك، ومواصفات جهازك، وأسماء السماعات والمايكات، والبرامج اللي تطلّع صوت، وإعدادات نبرة وسجلّها. صوتك ما ينرسل.</p>
+            <button class="btn small bright lit" id="rp-send" disabled><span>افحص وأرسل</span></button>
+            <div id="rp-say" role="status"></div>
+          </div>
+        </details>
         <p class="help" id="ver"></p>
       </div>
     </aside>
@@ -186,11 +206,11 @@
 <div class="ov" id="ov-session" role="dialog" aria-labelledby="session-h" inert><div class="panel" id="session"></div></div>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="demo.js"></script>
-<script src="logo.js"></script>
-<script src="field.js"></script>
-<script src="controls.js"></script>
-<script src="app.js"></script>
-<script src="tips.js"></script>
+<script src="demo.js?v=12"></script>
+<script src="logo.js?v=12"></script>
+<script src="field.js?v=12"></script>
+<script src="controls.js?v=12"></script>
+<script src="app.js?v=12"></script>
+<script src="tips.js?v=12"></script>
 </body>
 </html>

@@ -285,3 +285,16 @@ blockquote{font-size:23px;line-height:1.6;padding-inline-start:18px;border-inlin
   .prog.wait i{animation:none;width:100%;opacity:.5}
 }
 @media (forced-colors:active){.plate{border:1px solid ButtonText}.slab .lip,.seg .ink,.meter i{background:Highlight}}
+
+/* ---------- problem reports ---------- */
+.kinds{display:flex;flex-wrap:wrap;gap:8px}
+textarea.field{font:inherit;font-size:16.5px;color:inherit;height:auto;min-height:104px;padding:12px 14px;resize:none;line-height:1.5}
+#rp-say{display:grid;gap:8px}
+.found{padding:12px 14px;border-radius:14px;background:rgba(13,20,27,.86);line-height:1.5}
+.report{padding:14px 0;border-top:1px solid var(--line);display:grid;gap:6px;line-height:1.5}
+.report p{color:var(--t2);font-size:15.5px}
+.report blockquote{font-size:17px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.report.done>:not(.row){opacity:.55}
+
+/* what the sliders are doing now, while listening */
+.now{white-space:pre-line;font-variant-numeric:tabular-nums}

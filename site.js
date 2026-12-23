@@ -219,7 +219,7 @@ $$(".switch").forEach((b) => {
   const open = () => near(box, () => {
     if (!wide.matches || $("iframe", box)) return;
     const f = h("iframe");
-    f.title = "نافذة نبرة للتجربة"; f.src = "app/index.html";
+    f.title = "نافذة نبرة للتجربة"; f.src = "app/index.html?v=12";
     f.onload = () => {
       setTimeout(() => { box.classList.add("live"); setTimeout(() => $("img", box).setAttribute("aria-hidden", "true"), 900); }, 500);
       /* one lamp: the page keeps following the pointer while it is over the frame */

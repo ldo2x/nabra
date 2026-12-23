@@ -143,22 +143,54 @@ function renderTop(s, f) {
   hear.disabled = !s.can_listen;
   hear.setAttribute("aria-pressed", live);
   label("#hear", live ? "وقّف السماع" : "اسمع نبرتك");
-  setText($("#hear-help"), !live ? "تسمع صوتك مباشرة بعد التعديلات. ممكن يتأخر شوي، عادي." : muted ? "المايك مكتوم. فك الكتم عشان تسمع نفسك." : "تكلّم، هذا صوتك زي ما يسمعونك. وقّفها قبل ما تسجّل.");
+  setText($("#hear-help"), !live ? "تسمع صوتك مباشرة بعد التعديلات. ممكن يتأخر شوي، عادي." : muted ? "المايك مكتوم. فك الكتم عشان تسمع نفسك." : "الموج صوتك، والحبيبات ضجة. وقّفها قبل التسجيل.");
+  renderDoing(s, live && !muted);
   $("#shared").hidden = !s.cable_shared;
+}
+
+/* ---------- what the sliders are doing now, while the user hears themself ---------- */
+/* A slider can be right and change nothing: a quiet room has no noise to take, and a near
+   voice needs no lift. This says which, once a second so it can be read. */
+const doing = { cut: 0, floor: 0, gain: 0, at: 0, on: false };
+function renderDoing(s, on) {
+  const el = $("#hear-now"), now = performance.now(), st = s.settings;
+  el.hidden = !on;
+  if (!on) { doing.on = false; return; }
+  if (!doing.on) Object.assign(doing, { on: true, cut: 0, floor: 0, gain: 0, at: now });
+  /* the cut shows in the pauses, the lift shows in the words: keep the peaks, let go slowly */
+  doing.cut = Math.max(s.denoise_reduction_db || 0, doing.cut - 0.4);
+  doing.floor = Math.min(s.input_peak_db, doing.floor + 0.4);
+  doing.gain = Math.max(s.level_gain_db || 0, doing.gain - 0.3);
+  if (now - doing.at < 1000 && el.textContent) return;
+  doing.at = now;
+  const n = (v) => "\u2066" + Math.round(v) + "\u2069";
+  if (st.bypass) return setText(el, "المعالجة موقفة، تسمع المايك زي ما هو.");
+  const cut = !st.strength ? "العزل مطفي" : doing.floor < -62 ? "غرفتك هادية، ما فيه ضجة تنشال" : "العزل شايل " + n(doing.cut) + " ديسيبل من الضجة";
+  const near = !st.level_amount ? "التقريب مطفي" : doing.gain < 1.5 ? "صوتك قريب، ما يحتاج تقريب" : "التقريب رافع صوتك " + n(doing.gain) + " ديسيبل";
+  setText(el, cut + ".\n" + near + ".");
 }
 
 /* ---------- the suggestion card ---------- */
 const SUGGEST = {
   default_mic: "تبغى «نبرة» يصير المايك الأساسي في جهازك؟",
   guard_resume: "حماية السمع كانت شغّالة. تبغى أشغّلها؟ صوت الجهاز بيمر من نبرة.",
+  wrong_output: "صوت جهازك رايح لجهاز نبرة الداخلي «لا تختاره»، وهذا يقطّع الصوت. اختر سماعتك من إعدادات الصوت.",
+  wrong_app: (s) => appName(s.wrong_app || "") + " يطلّع صوته على جهاز نبرة الداخلي «لا تختاره»، وهذا يقطّع الصوت. افتح إعداداته واختر سماعتك.",
 };
+const YES = { wrong_output: "افتح إعدادات الصوت" };
+const appName = (key) => ({ "discord.exe": "الدسكورد" })[key] || "\u2068" + key.replace(/\.exe$/i, "") + "\u2069";
 const ask = { which: null, answered: null, at: 0 };
 function renderAsk(s) {
   const which = SUGGEST[s.suggest] ? s.suggest : null;
   /* an answered card stays away, unless Windows refused and the app still asks */
   if (which !== ask.answered || performance.now() - ask.at > 4000) ask.answered = null;
   ask.which = ask.answered ? null : which;
-  if (ask.which) setText($("#ask-t"), SUGGEST[ask.which]);
+  if (ask.which) {
+    const t = SUGGEST[ask.which];
+    setText($("#ask-t"), typeof t === "string" ? t : t(s));
+    label("#ask-yes", YES[ask.which] || "نعم");
+    $("#ask-yes").hidden = ask.which === "wrong_app"; /* only the app itself can change it */
+  }
   $("#ask").classList.toggle("below", !ask.which);
   $("#ask").inert = !ask.which;
 }
@@ -313,6 +345,7 @@ function renderUsage(u) {
   if (u.exported !== undefined) { setText($("#us-say"), "انفتح الملف في برنامج الجداول"); return; }
   setText($("#us-say"), u.error || (u.total ? "" : "ما وصل أي جهاز للحين."));
   if (u.error) return;
+  renderReports(u.reports || []);
   const tile = (n, t, c = "") => h("div", c, h("b", "", String(n)), t);
   $("#us-sums").replaceChildren(tile(u.online, "متصل الحين", "now"), tile(u.week, "آخر أسبوع"), tile(u.total, "من البداية"));
   $("#us-body").hidden = !u.total;
@@ -336,6 +369,44 @@ function renderUsage(u) {
     inp.onchange = () => send("UsageLabel", { id: x.id, name: inp.value.trim() });
     return h("div", "who", h("div", "", dot, inp, h("span", "", x.online ? "متصل" : since(x.seen_secs))),
       h("p", "", [DOING[x.state], presetName(x.preset), `شغّلها ${spent(x.minutes)}`, `نسخة ${ltr(x.version || "؟")}`, `أول مرة ${since(x.first_secs)}`].filter(Boolean).join("، ")));
+  }));
+}
+
+/* ---------- «بلّغ عن مشكلة» (problem.rs) ---------- */
+let rpKind = "", rpShown = "";
+for (const b of $$("#rp-kinds .btn")) b.onclick = () => { rpKind = b.dataset.kind; renderReport(lastSent && lastSent.report); };
+$("#rp-text").onkeydown = (e) => e.stopPropagation();
+$("#rp-send").onclick = () => send("Report", { kind: rpKind, text: $("#rp-text").value });
+function renderReport(r) {
+  const phase = (r && r.phase) || "idle", busy = phase === "checking" || phase === "sending";
+  for (const b of $$("#rp-kinds .btn")) b.setAttribute("aria-pressed", b.dataset.kind === rpKind);
+  $("#rp-send").disabled = busy || !rpKind;
+  const key = JSON.stringify(r || {});
+  if (key === rpShown) return;
+  rpShown = key;
+  const say = { checking: "أفحص جهازك…", sending: "أرسل البلاغ…", done: `وصل البلاغ، رقمه ${ltr(r && r.number)}. شكرًا لك.`, failed: "ما قدرت أرسله. تأكد من النت وجرّب مرة ثانية." }[phase];
+  const found = (r && r.found) || [];
+  $("#rp-say").replaceChildren(...(say ? [h("p", "help" + (phase === "failed" ? " warn" : ""), say)] : []),
+    ...(found.length ? [h("p", "lab", "هذا اللي طلع في الفحص:"), ...found.map((t) => h("p", "found", t))] : []));
+  if (phase === "done") { $("#rp-text").value = ""; rpKind = ""; for (const b of $$("#rp-kinds .btn")) b.setAttribute("aria-pressed", false); $("#rp-send").disabled = true; }
+}
+/* the owner's list */
+const KIND = { hear: "يسمع كهرب أو تقطيع", heard: "الناس يسمعونه غلط", mic: "المايك ما يشتغل", other: "شي ثاني" };
+const FOUND = { bluetooth_mic: "مايك بلوتوث", output_is_cable: "الصوت رايح للكيبل", listening: "«اسمع نبرتك» شغّال", slow_pc: "المعالجة ثقيلة عليه", busy_pc: "الجهاز مشغول", voice_cut: "صوته انقطع", cable_shared: "الكيبل مشترك" };
+function renderReports(list) {
+  const open = list.filter((r) => !r.done).length;
+  $("#people > span:not(.plate)").textContent = open ? `المستخدمين (${open})` : "المستخدمين";
+  $("#us-reports").hidden = !list.length;
+  $("#rp-list").replaceChildren(...list.map((r) => {
+    const d = r.data || {}, found = (d.found || []).map((c) => FOUND[c] || c);
+    const see = button("small", "التفاصيل"), done = button("small", r.done ? "رجّعه" : "خلصت");
+    see.dataset.tip = "see"; done.dataset.tip = "done";
+    see.onclick = () => send("ReportOpen", { id: r.id });
+    done.onclick = () => send("ReportDone", { id: r.id, done: !r.done });
+    return h("div", "report" + (r.done ? " done" : ""),
+      h("b", "", KIND[r.kind] || r.kind), h("p", "", `${r.label || (r.n ? "جهاز " + r.n : "جهاز جديد")}، ${since(r.secs)}، نسخة ${ltr(d.version || "؟")}`),
+      ...(r.words ? [h("blockquote", "", r.words)] : []),
+      h("p", "", found.length ? "الفحص: " + found.join("، ") : "الفحص ما لقى سبب واضح"), h("div", "row", see, done));
   }));
 }
 
@@ -543,10 +614,39 @@ function makeField() {
 makeField();
 canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); field = null; document.documentElement.classList.add("nogl"); });
 canvas.addEventListener("webglcontextrestored", makeField);
+/* The sound the user hears of themself: 32 bands kept and 32 removed, about 30 times a
+   second. A steady clock lays them down as moments, so uneven arrival does not show. */
+const BANDS = 32, MOMENTS = 30;
+const heard = { to: new Float32Array(BANDS * 2), x: new Float32Array(BANDS * 2), pairs: new Uint8Array(BANDS * 2), at: 0, column: 0, part: 0, phase: 0, show: spring(0), key: "" };
+const hearing = () => !!(snap && snap.listening);
+const part = (from, to) => { let m = 0; for (let i = from; i < to; i++) m = Math.max(m, heard.x[i]); return m; };
+tick((dt) => {
+  if (!hearing() && heard.show.x < 0.004) { voiceParts = null; return; }
+  if (performance.now() - heard.at > 250) heard.to.fill(0);
+  for (let i = 0; i < BANDS * 2; i++) heard.x[i] += (heard.to[i] - heard.x[i]) * (1 - Math.exp(-dt * (heard.to[i] > heard.x[i] ? 45 : 16)));
+  voiceParts = [part(21, 32), part(10, 21), part(0, 10)];
+  heard.phase = (heard.phase + dt * 13) % (Math.PI * 2);
+  for (heard.part += dt * MOMENTS; heard.part >= 1; heard.part--) {
+    heard.column = (heard.column + 1) % 64;
+    for (let i = 0; i < BANDS; i++) { heard.pairs[i * 2] = heard.x[i] * 255; heard.pairs[i * 2 + 1] = heard.x[i + BANDS] * 255; }
+    if (field) field.moment(heard.column, heard.pairs);
+  }
+});
+function placeSound(v, dt) {
+  const box = $(".view-mark svg").getBoundingClientRect();
+  heard.show.to = hearing() && box.width ? 1 : 0;
+  v.heard = still ? 0 : clamp(step(heard.show, dt, 1.6), 0, 1);
+  v.head = heard.column + heard.part; v.phase = heard.phase;
+  if (!box.width) return;
+  v.OX = (box.left + box.width / 2) / innerWidth; v.OY = 1 - (box.top + box.height / 2) / innerHeight;
+  v.OR = (box.height / innerHeight) * 0.42 * v.Z;
+}
+
 let lastLook = "";
 function drawField(dt, force) {
   if (!field) return;
   const v = field.v, s = snap;
+  placeSound(v, dt);
   if (s) {
     const st = s.settings, noise = s.settings.bypass ? 1 : 1 - st.strength / 100;
     fl.calm.to = 1 - 0.5 * noise;
@@ -573,7 +673,7 @@ function drawField(dt, force) {
    while the window is hidden or minimised. */
 let raf = 0, last = 0, slow = 0, touched = performance.now();
 const visible = () => !document.hidden && !minimised && innerWidth > 0;
-const watched = (now) => document.hasFocus() || now - touched < 10000;
+const watched = (now) => document.hasFocus() || now - touched < 10000 || hearing();
 function advance(dt) { tickers.forEach((f) => f(dt)); refit = false; }
 function loop(now) {
   raf = 0;
@@ -606,6 +706,10 @@ wake();
 /* ---------- a frame from the app ---------- */
 let lastFrame = performance.now();
 window.nabra = {
+  sound(a) {
+    heard.at = performance.now();
+    for (let i = 0; i < BANDS * 2; i++) heard.to[i] = a[i] / 99;
+  },
   frame(f, min = false, max = false) {
     maximised(max);
     const now = performance.now(), dt = clamp((now - lastFrame) / 1000, 0.001, 0.2);
@@ -615,6 +719,8 @@ window.nabra = {
     (f.toasts || []).forEach(toast);
     if (!visible()) return;
     $("#people").hidden = !f.owner;
+    if (f.owner && !usageAsked) askUsage();       /* the count of new reports on the button */
+    renderReport(f.report);
     if (f.usage) renderUsage(f.usage);
     renderTop(snap, f);
     presets(snap);
