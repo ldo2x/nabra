@@ -151,6 +151,15 @@ h3{font-weight:500;font-size:21px;line-height:1.35}
 .steps li{counter-increment:s}
 .steps li::before{content:counter(s);display:block;font-weight:200;font-size:84px;line-height:1;margin-bottom:18px;color:var(--ash)}
 .steps p{margin-top:8px}
+.steps a,.warn a,.help{color:var(--silver);text-underline-offset:5px;text-decoration:underline;text-decoration-color:var(--t3)}
+.steps a:hover,.warn a:hover,.help:hover{color:#fff;text-decoration-color:currentColor}
+.warn{display:grid;grid-template-columns:1fr 1.7fr;gap:20px 64px;margin-top:84px;scroll-margin-top:120px}
+.warn>div>p{margin-top:8px;font-size:18px}
+.warn dl div{display:grid;grid-template-columns:190px 1fr;gap:4px 20px;padding:15px 0;border-top:1px solid var(--line);font-size:18px}
+.warn dl div:last-child{border-bottom:1px solid var(--line)}
+.warn dd,.warn>div>p{color:var(--silver);text-wrap:pretty}
+.warn bdi{color:#fff}
+.help{font-size:16px}
 #facts{padding-top:110px}
 .facts div{display:grid;grid-template-columns:150px 1fr;padding:15px 0;border-top:1px solid var(--line);font-size:19px}
 .facts div:last-child{border-bottom:1px solid var(--line)}
@@ -168,7 +177,7 @@ footer a{text-underline-offset:5px}footer a:hover{color:#fff;text-decoration:und
 @media (max-width:1000px){
   .hero-foot,.desk{grid-template-columns:1fr;gap:30px}
   .desk{gap:0}.bay+.bay{border-inline-start:0;border-top:1px solid var(--line)}
-  .head,.lines article{grid-template-columns:1fr}
+  .head,.lines article,.warn{grid-template-columns:1fr}
 }
 @media (max-width:999px){.wide{display:none}.narrow{display:block}}
 @media (max-width:760px){
@@ -190,6 +199,7 @@ footer a{text-underline-offset:5px}footer a:hover{color:#fff;text-decoration:und
   .steps li{display:grid;grid-template-columns:56px 1fr;column-gap:14px}
   .steps li::before{font-size:60px;grid-row:span 2;margin:0}
   .steps p{margin-top:4px}
+  .warn dl div{grid-template-columns:1fr;font-size:17px}
   .facts div{grid-template-columns:86px 1fr;font-size:17px}
   .last{padding:120px 0 30px}
   footer{margin-top:50px;flex-direction:column;align-items:flex-start}
