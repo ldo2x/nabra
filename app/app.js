@@ -19,7 +19,7 @@ function queue(id, cmd, arg) {
 
 /* ---------- the sliders ---------- */
 const DEFS = {
-  nr: { label: "عزل الضجة", key: "strength", min: 0, max: 100, rest: 70, step: 1, unit: "بالمية" },
+  nr: { label: "العزل", key: "strength", min: 0, max: 100, rest: 70, step: 1, unit: "بالمية" },
   in: { label: "مستوى المايك", key: "input_trim_db", min: -24, max: 24, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
   level: { label: "تقريب الصوت", key: "level_amount", min: 0, max: 100, rest: 0, step: 1, unit: "بالمية" },
   out: { label: "علو صوتك", key: "output_gain_db", min: -12, max: 12, rest: 0, step: 1, signed: true, unit: "ديسيبل" },
@@ -34,7 +34,7 @@ const DEFS = {
 const sliders = {};
 $$(".slider[data-k]").forEach((el) => {
   const d = DEFS[el.dataset.k];
-  sliders[el.dataset.k] = makeSlider(el, { ...d, send: (v) => queue(d.key, "Set", { key: d.key, value: v }) });
+  sliders[el.dataset.k] = makeSlider(el, { ...d, send: (v) => { showOff(el.dataset.k); queue(d.key, "Set", { key: d.key, value: v }); } });
 });
 $$(".lit").forEach(light);
 
@@ -89,6 +89,43 @@ const presets = (() => {
     }
     if (performance.now() > held && cur !== s.preset_id) cur = s.preset_id; else if (same) return;
     place();
+  };
+})();
+
+/* ---------- the same choice in the settings, with a line about each ---------- */
+const SHAPES = {
+  natural: "صوتك زي ما هو، بس بدون ضجة",
+  podcast: "دافي ومريح، للسوالف كل يوم",
+  deep: "عميق وممتلي، زي المذيعين",
+  soft: "مخملي، بدون أي حدة",
+  crisp: "فاتح وكل حرف واضح، للألعاب",
+};
+const shapes = (() => {
+  const box = $("#shapes");
+  let sig = "", btns = [];
+  box.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) send("Preset", { id: b.dataset.id }); });
+  box.addEventListener("keydown", (e) => {
+    const d = { ArrowDown: 1, ArrowLeft: 1, ArrowUp: -1, ArrowRight: -1 }[e.key], i = btns.indexOf(e.target.closest("button"));
+    if (!d || i < 0) return;
+    e.preventDefault();
+    const nx = btns[(i + d + btns.length) % btns.length];
+    send("Preset", { id: nx.dataset.id }); nx.focus();
+  });
+  return (s) => {
+    const next = JSON.stringify(s.presets.map((p) => [p.id, p.name_ar]));
+    if (next !== sig) {
+      sig = next;
+      btns = s.presets.map((p) => {
+        const b = h("button", "shape lit");
+        b.dataset.id = p.id; b.setAttribute("role", "radio");
+        b.append(h("b", "", p.name_ar), h("small", "", SHAPES[p.id] || "قالب أنت حفظته"));
+        light(b);
+        return b;
+      });
+      box.replaceChildren(...btns);
+    }
+    const none = !btns.some((b) => b.dataset.id === s.preset_id);
+    btns.forEach((b, i) => { const on = b.dataset.id === s.preset_id; b.setAttribute("aria-checked", on); b.tabIndex = on || (none && !i) ? 0 : -1; });
   };
 })();
 
@@ -240,10 +277,33 @@ function renderSettings(s, f) {
   setText($("#lat"), s.latency_ms > 0 ? `التأخير ${Math.round(s.latency_ms)} ملّي ثانية` : "التأخير غير معروف الحين");
   setText($("#ver"), "الإصدار " + f.version);
 }
+/* A shortcut is pressed, not typed. It is read from the key's place on the keyboard, so it is
+   the same with the keyboard set to Arabic, where typing M gives another letter. */
+const MODS = /^(Control|Alt|Shift|Meta|OS)/;
+function comboOf(e) {
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+  if (!e.code || MODS.test(e.code)) return { text: mods.concat("…").join("+") };
+  const key = e.code.replace(/^(Key|Digit)/, "");
+  return { text: mods.concat(key).join("+"), ok: /^F\d+$/.test(key) || e.ctrlKey || e.altKey };
+}
 for (const [id, which] of HOTKEYS) {
-  const inp = $(id);
-  inp.onchange = () => send("Hotkey", { which, combo: inp.value.trim() });
-  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") { if (e.key === "Escape" && snap) inp.value = snap.settings["hotkey_" + which]; inp.blur(); } };
+  const inp = $(id), back = () => { if (snap) inp.value = snap.settings["hotkey_" + which]; };
+  let done = false;
+  inp.readOnly = true;
+  inp.onfocus = () => { done = false; inp.value = "اضغط الأزرار"; };
+  inp.onblur = () => { if (!done) back(); };
+  inp.onkeydown = (e) => {
+    if (e.key === "Tab" && !e.ctrlKey && !e.altKey) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.key === "Escape") { inp.blur(); return; }
+    const c = comboOf(e);
+    inp.value = c.text;
+    if (c.ok) { done = true; send("Hotkey", { which, combo: c.text }); inp.blur(); }
+    else if (!c.text.endsWith("…")) inp.value = "ابدأ بـ Ctrl أو Alt";
+  };
+  inp.onkeyup = (e) => { if (!done && MODS.test(e.code)) inp.value = "اضغط الأزرار"; };
 }
 
 /* ---------- hearing guard ---------- */
@@ -259,7 +319,7 @@ function renderGuard(s, f) {
   check("#guard", g.on);
   let msg = "مطفية. صوت التطبيقات يطلع بدون سقف.";
   if (g.problem) msg = GUARD_PROBLEMS[g.problem] || "الحماية وقفت. جرّب تشغّلها مرة ثانية.";
-  else if (g.on && g.active) msg = "شغّالة. ما يطلع صوت أعلى من السقف." + (g.latency_ms > 0 ? ` التأخير ${Math.round(g.latency_ms)} ملّي ثانية.` : "");
+  else if (g.on && g.active) msg = "شغّالة. تنزّل العالي بس، والباقي زي ما هو." + (g.latency_ms > 0 ? ` التأخير ${Math.round(g.latency_ms)} ملّي ثانية.` : "");
   else if (g.on) msg = "أجهّز الحماية…";
   setText(st, msg);
   st.classList.toggle("warn", !!g.problem);
@@ -554,7 +614,7 @@ on("#defmic", (s) => send("DefaultMic", !s.default_mic));
 for (const [id, cmd] of [["#ab", "StartAb"], ["#cal", "StartCalibration"], ["#upd", "InstallUpdate"], ["#rename", "RenameMic"], ["#logs", "OpenLogs"],
   ["#cable-setup", "SetupCable"], ["#cable-restart", "RestartWindows"],
   ["#guard-setup", "SetupGuard"], ["#guard-restart", "RestartWindows"], ["#guard-rename", "RenameGuard"]]) $(id).onclick = () => send(cmd);
-$$("[data-test]").forEach((b) => (b.onclick = () => send("GuardTest", { which: b.dataset.test })));
+$$("[data-test]").forEach((b) => (b.onclick = () => send("GuardTest", { which: b.dataset.test, raw: "raw" in b.dataset })));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (over === "#ov-session") send("CancelSession"); else if (pane && !over) openPane(""); else send("Hide");
@@ -595,14 +655,20 @@ tick((dt) => {
 });
 
 /* ---------- the field behind it all ----------
-   Calmer than on the design board: low isolation ruffles the sheet but never shouts. */
-const fl = { calm: spring(0.45), on: spring(1), gain: spring(0.5), warm: spring(0) };
+   Calmer than on the design board: little noise removal ruffles the sheet but never shouts. */
+const fl = Object.fromEntries(["calm", "on", "gain", "near", "warm", "low", "high", "hiss", "even", "soft", "bright", "ceil", "sharp", "ear"].map((k) => [k, spring(k === "on" ? 1 : 0)]));
+/* A setting under the hand shows what it does at full size for a moment, then settles. */
+const fx = Object.fromEntries(["nr", "level", "out", "low", "mid", "high", "deess", "comp", "ceil", "sharp", "preset"].map((k) => [k, { s: spring(0), until: 0 }]));
+function showOff(k) { if (k === "in") k = "out"; if (fx[k]) fx[k].until = performance.now() + 1300; }
+/* each preset has its own cloth: [warm, wide folds, fine threads, satin, light] */
+const CLOTH = { natural: [0, 0, 0, 0, 0], podcast: [0.85, 0.2, 0, 0.3, 0], deep: [0.25, 1.5, -0.4, -0.2, -0.24], soft: [0.1, -0.3, -0.6, 1, 0.14], crisp: [-0.85, -0.5, 1, -0.4, 0.06] };
+let clothOf = null, markScale = "";
 let field = null, minimised = false, drawEvery = 1, turn = 0;
 const canvas = $("#stage");
 function makeField() {
   try {
     field = new Field(canvas, 0.55);
-    field.v.Z = 1.25; field.v.T = 31;
+    field.v.T = 31;
     field.size(innerWidth, innerHeight);
     document.documentElement.classList.remove("nogl");
   } catch (e) {
@@ -648,19 +714,42 @@ function drawField(dt, force) {
   const v = field.v, s = snap;
   placeSound(v, dt);
   if (s) {
-    const st = s.settings, noise = s.settings.bypass ? 1 : 1 - st.strength / 100;
-    fl.calm.to = 1 - 0.5 * noise;
+    const st = s.settings, raw = st.bypass, tone = (x, m) => (raw ? 0 : clamp((x || 0) / m, -1, 1));
+    const [warm, wide, fine, satin, bright] = (!raw && CLOTH[s.preset_id]) || CLOTH.natural;
+    if (clothOf !== null && clothOf !== s.preset_id) showOff("preset");
+    clothOf = s.preset_id;
+    fl.calm.to = raw ? 0 : st.strength / 100;
+    fl.near.to = raw ? 0 : (st.level_amount || 0) / 100;
+    fl.low.to = clamp(wide * 0.7 + tone(st.tone_low_db, 6), -1, 1.3);
+    fl.high.to = clamp(fine * 0.7 + tone(st.tone_high_db, 6), -1, 1.3);
+    fl.hiss.to = raw ? 0.5 : 1 - clamp((st.tone_deess ?? 1) / 2, 0, 1);
+    fl.even.to = raw ? 0 : clamp((st.tone_comp ?? 1) / 2, 0, 1);
+    fl.soft.to = satin;
+    fl.bright.to = bright;
+    fl.ear.to = page === "ear" ? 1 : 0;
+    fl.ceil.to = clamp(((st.guard_ceiling_db ?? -12) + 40) / 40, 0, 1);
+    fl.sharp.to = clamp((st.guard_sharp || 0) / 100, 0, 1);
     fl.on.to = s.state === "muted" || s.state === "no_mic" ? 0 : 1;
     fl.gain.to = clamp((st.output_gain_db + 12) / 24, 0, 1);
-    fl.warm.to = clamp((st.tone_mid_db + st.tone_low_db - st.tone_high_db) / 8, -1, 1);
+    fl.warm.to = clamp(warm + tone(st.tone_mid_db, 4), -1, 1);
   }
-  Object.values(fl).forEach((x) => step(x, dt, 1.9));
+  Object.values(fl).forEach((x) => step(x, dt, 1.5));
+  const now = performance.now(), a = {};
+  for (const k in fx) { fx[k].s.to = fx[k].until > now ? 1 : 0; a[k] = still ? 0 : clamp(step(fx[k].s, dt, fx[k].s.to ? 0.7 : 2), 0, 1); }
   const live = clamp(lv.in.x, 0, 1), on = clamp(fl.on.x, 0, 1);
   if (!still) v.T += dt * (0.03 + 0.97 * on) * (0.5 + (1 - fl.calm.x) * 0.9) * (1 + live * 0.7);
-  v.C = clamp(fl.calm.x, 0, 1); v.LI = 0.6 + fl.gain.x * 0.6; v.TE = fl.warm.x * 0.7; v.ON = on; v.L = still ? 0 : live * 0.8;
+  if (!still) v.ring = (v.ring + dt * (2.2 + 2.4 * fl.gain.x)) % (Math.PI * 200);
+  const near = clamp(fl.near.x, 0, 1), scale = (0.84 + 0.36 * near).toFixed(3);
+  if (scale !== markScale) $(".view-mark svg").style.transform = `scale(${(markScale = scale)})`;
+  v.Z = 1.5 - 0.62 * near;
+  v.C = clamp(fl.calm.x, 0, 1); v.LI = 0.6 + fl.bright.x + fl.gain.x * 0.65 + a.out * (fl.gain.x - 0.5) * 0.5; v.TE = clamp(fl.warm.x * (0.75 + 0.5 * a.mid), -1.2, 1.2);
+  v.tone = [fl.low.x, fl.high.x, fl.hiss.x, fl.even.x];
+  v.acts = [a.nr, Math.max(a.out, a.comp, a.preset * 0.6, a.level * 0.5), a.deess, a.comp];
+  v.big = [a.low, a.high]; v.soft = clamp(fl.soft.x, -1, 1); v.gain = fl.gain.x;
+  v.ear = [clamp(fl.ear.x, 0, 1), fl.ceil.x, fl.sharp.x, Math.max(a.ceil, a.sharp)]; v.ON = on; v.L = still ? 0 : live * 0.8;
   v.MX = lamp.x.x / innerWidth; v.MY = 1 - lamp.y.x / innerHeight; v.MZ = still ? 0 : clamp(lamp.on.x, 0, 1) * 0.8; v.H = lamp.hot.x;
   if (still) {                                /* a still picture, painted again only when it changes */
-    const look = [v.C, v.LI, v.TE, v.ON].map((n) => n.toFixed(3)).join();
+    const look = [v.C, v.LI, v.TE, v.ON, v.Z, v.soft, ...v.tone, ...v.ear].map((n) => n.toFixed(3)).join();
     if (look === lastLook && !force) return;
     lastLook = look;
   } else if (!force && ++turn % drawEvery) return;
@@ -724,6 +813,7 @@ window.nabra = {
     if (f.usage) renderUsage(f.usage);
     renderTop(snap, f);
     presets(snap);
+    shapes(snap);
     for (const k in sliders) sliders[k].sync(snap.settings[DEFS[k].key] ?? DEFS[k].rest);
     renderAsk(snap);
     check("#byp", snap.settings.bypass);

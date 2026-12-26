@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>نبرة</title>
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <canvas id="stage" aria-hidden="true"></canvas>
@@ -69,11 +69,20 @@
         <button class="btn small lit" id="guard-rename" hidden><span>سمِّ السماعة نبرة</span></button>
       </div>
       <div class="acts" id="guard-tests">
-        <p class="help">جرّب الحماية بصوت عالي</p>
-        <div class="row three">
-          <button class="btn lit" data-test="explosion"><span>انفجار</span></button>
-          <button class="btn lit" data-test="gunshot"><span>طلقة</span></button>
-          <button class="btn lit" data-test="scream"><span>صياح</span></button>
+        <p class="help">أصوات حقيقية وعالية. اسمعها بدون نبرة، وبعدها مع نبرة.</p>
+        <div class="tries">
+          <div class="try" role="group" aria-label="انفجار">
+            <button class="btn small lit" data-test="explosion" data-raw><span>بدون نبرة</span></button>
+            <button class="btn lit" data-test="explosion"><span>انفجار</span></button>
+          </div>
+          <div class="try" role="group" aria-label="طلقة">
+            <button class="btn small lit" data-test="gunshot" data-raw><span>بدون نبرة</span></button>
+            <button class="btn lit" data-test="gunshot"><span>طلقة</span></button>
+          </div>
+          <div class="try" role="group" aria-label="صياح">
+            <button class="btn small lit" data-test="scream" data-raw><span>بدون نبرة</span></button>
+            <button class="btn lit" data-test="scream"><span>صياح</span></button>
+          </div>
         </div>
       </div>
     </main>
@@ -134,6 +143,10 @@
         <details class="group" name="set" id="g-tone">
           <summary class="lit"><span>شكل صوتك</span><i class="chev"></i></summary>
           <div class="group-in">
+        <div class="shapes" id="shapes" role="radiogroup" aria-label="شكل صوتك"></div>
+        <details class="group inner" id="g-fine">
+          <summary class="lit"><span>تحكم متقدم</span><i class="chev"></i></summary>
+          <div class="group-in">
         <div class="slider" data-k="low"></div>
         <div class="slider" data-k="mid"></div>
         <div class="slider" data-k="high"></div>
@@ -146,6 +159,8 @@
           <button class="btn small bright lit" id="save-ok"><span>احفظ</span></button>
           <button class="btn small lit" id="save-cancel"><span>إلغاء</span></button>
         </div>
+          </div>
+        </details>
           </div>
         </details>
         <details class="group" name="set" id="g-more">
@@ -206,11 +221,11 @@
 <div class="ov" id="ov-session" role="dialog" aria-labelledby="session-h" inert><div class="panel" id="session"></div></div>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="demo.js?v=12"></script>
-<script src="logo.js?v=12"></script>
-<script src="field.js?v=12"></script>
-<script src="controls.js?v=12"></script>
-<script src="app.js?v=12"></script>
-<script src="tips.js?v=12"></script>
+<script src="demo.js?v=13"></script>
+<script src="logo.js?v=13"></script>
+<script src="field.js?v=13"></script>
+<script src="controls.js?v=13"></script>
+<script src="app.js?v=13"></script>
+<script src="tips.js?v=13"></script>
 </body>
 </html>

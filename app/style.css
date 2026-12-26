@@ -106,6 +106,12 @@ h3:first-child{margin-top:0}
   .open .view{opacity:0;visibility:hidden}
   .foot{padding-inline:20px}
 }
+/* four sliders and the live lines fit the window as it opens */
+@media (max-height:800px){
+  #page-mic{gap:12px;padding-bottom:18px}
+  #page-mic .slab{--h:52px}
+  #page-mic .slider+.slider{margin-top:8px}
+}
 /* short screens: everything a little lower, nothing cut */
 @media (max-height:640px){
   .bar{height:56px}
@@ -115,6 +121,8 @@ h3:first-child{margin-top:0}
   .controls{gap:12px;padding-bottom:18px}
   .controls .slab{--h:52px}
   .controls .slider+.slider{margin-top:8px}
+  #page-mic .slab{--h:46px}
+  #page-mic .slider+.slider{margin-top:6px}
   .foot{padding-bottom:18px}
 }
 
@@ -127,7 +135,10 @@ h3:first-child{margin-top:0}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .btn{--reach:125px;--glow:.12;--more:.3;--bg:rgba(24,34,44,.88);--rim:rgba(214,218,221,.15);height:50px;padding:0 24px;border-radius:16px;font-weight:500;font-size:18px;display:inline-flex;align-items:center;justify-content:center;gap:12px;white-space:nowrap;flex:none}
 .btn.small{height:38px;padding:0 16px;border-radius:12px;font-size:16px}
-.two .btn,.three .btn{flex:1}
+.two .btn{flex:1}
+.tries{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.try{display:grid;gap:6px}
+.try .btn{padding:0 6px}
 .btn.big{height:56px;font-size:20px}
 .btn .plate{transition:filter var(--dur) var(--spring)}
 .btn:active .plate{filter:brightness(.82)}
@@ -237,9 +248,16 @@ option{background:var(--steel);color:var(--t1)}
 .group summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;min-height:52px;padding:6px 16px;border-radius:14px;--more:.2;--bg:rgba(13,20,27,.86);font-weight:500}
 .group summary::-webkit-details-marker{display:none}
 .group summary .chev{width:9px;height:9px;margin-left:4px;border:solid var(--t2);border-width:0 0 2px 2px;rotate:-45deg;translate:0 -3px;transition:rotate var(--dur) var(--spring),translate var(--dur) var(--spring)}
-.group[open] summary .chev{rotate:135deg;translate:0 2px}
+.group[open]>summary .chev{rotate:135deg;translate:0 2px}
 .group-in{display:grid;gap:10px;padding:12px 0 14px}
 .group-in>*{min-width:0}
+.inner summary{min-height:44px;--bg:rgba(24,34,44,.6);font-weight:400}
+.shapes{display:grid;gap:6px}
+.shape{--reach:150px;--more:.25;--bg:rgba(13,20,27,.86);--rim:rgba(214,218,221,.1);display:grid;gap:1px;text-align:start;padding:9px 16px 10px;border-radius:14px;width:100%}
+.shape b{font-weight:500}
+.shape small{font-size:15px;color:var(--t2)}
+.shape[aria-checked=true]{--bg:#BFC7CC;--rim:transparent;color:var(--void)}
+.shape[aria-checked=true] small{color:#33404a}
 .group-in>.btn{justify-self:start}
 
 /* ---------- cards ---------- */

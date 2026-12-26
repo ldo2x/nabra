@@ -15,7 +15,7 @@
     state: "running", preset_id: "natural",
     presets: [preset("natural", "طبيعي"), preset("podcast", "هادي"), preset("deep", "فخم"), preset("soft", "ناعم"), preset("crisp", "كرسبي")],
     mic: dev("m1", "مايك السماعة"), mic_fallback: false, mics: [dev("m1", "مايك السماعة"), dev("m2", "مايك المكتب")],
-    calibrated: true, cable: true, name_reverted: false, mic_named: true, cable_shared: false, latency_ms: 58,
+    calibrated: true, cable: true, name_reverted: false, mic_named: true, cable_shared: false, latency_ms: 110,
     input_peak_db: -40, denoise_reduction_db: 0, output_peak_db: -40, level_gain_db: 0, suggest: null, default_mic: false, can_listen: true, listening: false,
     settings: { ...LOOK.natural, input_trim_db: 0, output_gain_db: 0, bypass: false, muted: false, tone_deess: 1, tone_comp: 1,
       guard_ceiling_db: -12, guard_sharp: 30, level_amount: 40, mic_id: null, autostart: true, hotkey_mute: "Ctrl+Alt+Shift+M", hotkey_bypass: "Ctrl+Alt+Shift+B" },
@@ -24,7 +24,7 @@
     apps: [["Discord.exe", 80, true], ["chrome.exe", 45, false], ["@system", 30, false]].map(([key, volume, lock]) => ({ key, volume, lock, saved: true, running: true })),
   };
   const idle = { phase: "idle", pct: 0, error: "" };
-  const f = { snap, session: null, toasts: [], version: "0.1.0-beta.10", update: null, cable_setup: idle, guard_setup: idle, guard_renaming: false, owner: false };
+  const f = { snap, session: null, toasts: [], version: "0.1.0-beta.11", update: null, cable_setup: idle, guard_setup: idle, guard_renaming: false, owner: false };
   const s = snap.settings, app = (a) => snap.apps.find((x) => x.key === a.app);
   const does = {
     Set: (a) => (s[a.key] = a.value),

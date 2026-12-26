@@ -10,7 +10,7 @@ const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 let ctx = null;
 const audio = () => { ctx ??= new AC(); if (ctx.state === "suspended") ctx.resume(); return ctx; };
 const clips = {};
-const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3`)
+const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3?v=13`)
   .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
   .then((b) => new OAC(1, 1, 48000).decodeAudioData(b))
   .catch((e) => { delete clips[n]; throw e; }));
@@ -131,44 +131,68 @@ const ab = { which: "before", used: false, on: false, off: 0, level: () => 0 };
 }
 
 /* ---------- hearing guard ----------
-   A 20:1 limiter, then a hard clamp at the ceiling. The dark wave is the recording, the light one what comes out. */
+   The app's own limiter (crates/dsp/src/guard.rs), step for step. It turns the sound down and never cuts its tops off,
+   so the light wave has the shape of the dark one, which is the recording. */
+function limit(x, rate, db) {
+  const n = x.length, c = 10 ** (db / 20), look = Math.round(rate * 0.005), hold = Math.round(rate * 0.03), coef = (ms) => Math.exp(-1 / (ms * 0.001 * rate));
+  const y = new Float32Array(n), need = new Float32Array(n + look), rel = new Float32Array(look + 1).fill(1), q = new Int32Array(n + look), slow = coef(700);
+  let head = 0, tail = 0, down = 0, busy = 0, back = 0, sum = look + 1;
+  for (let i = 0; i < n + look; i++) {
+    const p = i < n ? Math.abs(x[i]) : 0;
+    need[i] = p > c ? c / p : 1;
+    while (tail > head && need[q[tail - 1]] >= need[i]) tail--;
+    q[tail++] = i;
+    while (q[head] + look + hold < i) head++;
+    const m = need[q[head]];
+    busy = +(m < 0.9) + (busy - +(m < 0.9)) * slow;
+    if (i % 32 === 0) back = coef(100 * 200 ** busy);
+    down *= back;
+    if (down < 0.005) down = 0;
+    let g = 10 ** (-down / 20);
+    if (m < g) { g = m; down = -20 * Math.log10(m); }
+    const k = i % (look + 1);
+    sum += g - rel[k]; rel[k] = g;
+    if (i >= look) y[i - look] = clamp(x[i - look] * Math.min(1, sum / (look + 1)), -c, c);
+  }
+  return y;
+}
 const guard = { hit: 0, stop() {} };
 {
   const cv = $("#gd-wave"), say = $("#gd-say"), sw = $("#gd-on"), btns = $$("[data-clip]");
   const S = { clip: "explosion", on: true, ceil: -12, vol: 20 };
-  let buf = null, out = null, pkIn = null, pkOut = null, play = null, dirty = true, job = 0, wait = 0;
+  let buf = null, out = null, pkIn = null, pkOut = null, play = null, dirty = true, wait = 0;
   const cap = spring(1);
   const top = () => (S.on ? 10 ** (S.ceil / 20) : 1);
-  const curve = () => { const k = top(), a = new Float32Array(4097); for (let i = 0; i < 4097; i++) a[i] = clamp(i / 2048 - 1, -k, k); return a; };
   const loud = () => (S.vol / 100) ** 2;
-  function chain(c, s) {
-    const co = c.createDynamicsCompressor(), ws = c.createWaveShaper();
-    co.knee.value = 0; co.attack.value = 0.001; co.release.value = 0.1;
-    s.connect(co); co.connect(ws);
-    const set = () => { co.threshold.value = S.on ? S.ceil : 0; co.ratio.value = S.on ? 20 : 1; ws.curve = curve(); };
-    set();
-    return { end: ws, set };
-  }
   const max = (a) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  async function render() {
+  function render() {
     if (!buf) return;
-    const me = ++job, c = new OAC(1, buf.length, buf.sampleRate), s = c.createBufferSource();
-    s.buffer = buf; chain(c, s).end.connect(c.destination); s.start();
-    const r = (await c.startRendering()).getChannelData(0);
-    if (me !== job) return;
-    out = r; pkOut = null; dirty = true;
+    const x = buf.getChannelData(0);
+    out = S.on ? limit(x, buf.sampleRate, S.ceil) : x;
+    pkOut = null; dirty = true;
     const cut = Math.round(20 * Math.log10(max(buf.getChannelData(0)) / Math.max(max(out), 1e-6)));
-    say.textContent = !S.on ? "بدون حماية، يوصل أذنك كامل." : cut > 0 ? `نبرة نزّلت أعلى صوت ${cut} ديسيبل قبل ما يوصل أذنك.` : "كله تحت السقف، ما احتاج تنزيل.";
+    say.textContent = !S.on ? "بدون حماية، يوصل أذنك كامل." : cut > 0 ? `نبرة نزّلت أعلى صوت ${cut} ديسيبل، وشكله ما تغيّر.` : "كله تحت السقف، ما احتاج تنزيل.";
   }
-  const changed = () => { cap.to = top(); dirty = true; play?.ch.set(); clearTimeout(wait); wait = setTimeout(render, 60); };
+  const changed = () => { cap.to = top(); dirty = true; clearTimeout(wait); wait = setTimeout(() => { render(); if (play) sound(ctx.currentTime - play.t0); }, 60); };
   async function choose(n) {
     S.clip = n;
     btns.forEach((b) => b.setAttribute("aria-current", b.dataset.clip === n));
     let b;
     try { b = await load(n); } catch { say.textContent = "ما تحمّل التسجيل. تأكد من النت وجرّب مرة ثانية."; return false; }
     if (S.clip !== n) return false;
-    if (buf !== b) { buf = b; out = pkIn = pkOut = null; await render(); }
+    if (buf !== b) { buf = b; out = pkIn = pkOut = null; render(); }
     return true;
+  }
+  /* plays what the limiter gave from second `at`; a new ceiling fades over to its own take */
+  function sound(at) {
+    const b = ctx.createBuffer(1, out.length, buf.sampleRate), s = ctx.createBufferSource(), f = ctx.createGain(), now = ctx.currentTime;
+    b.copyToChannel(out, 0); s.buffer = b;
+    f.gain.setValueAtTime(at ? 0 : 1, now); f.gain.linearRampToValueAtTime(1, now + 0.02);
+    s.connect(f); f.connect(play.an);
+    if (play.s) { play.s.onended = null; play.f.gain.setValueAtTime(1, now); play.f.gain.linearRampToValueAtTime(0, now + 0.02); play.s.stop(now + 0.03); }
+    play.s = s; play.f = f;
+    s.onended = () => { play = null; guard.hit = 0; dirty = true; };
+    s.start(0, at);
   }
   guard.stop = () => { if (play) { play.s.onended = null; play.s.stop(); play = null; guard.hit = 0; dirty = true; } };
   btns.forEach((b) => (b.onclick = async () => {
@@ -176,12 +200,11 @@ const guard = { hit: 0, stop() {} };
     ab.play(false); guard.stop();
     if (!(await choose(b.dataset.clip))) return;
     guard.stop();
-    const s = c.createBufferSource(), ch = chain(c, s), an = c.createAnalyser(), g = c.createGain();
-    s.buffer = buf; an.fftSize = 1024; g.gain.value = loud();
-    ch.end.connect(an); an.connect(g); g.connect(c.destination);
-    play = { s, ch, g, t0: c.currentTime, hear: ear(an) };
-    s.onended = () => { play = null; guard.hit = 0; dirty = true; };
-    s.start();
+    const an = c.createAnalyser(), g = c.createGain();
+    an.fftSize = 1024; g.gain.value = loud();
+    an.connect(g); g.connect(c.destination);
+    play = { g, an, t0: c.currentTime, hear: ear(an) };
+    sound(0);
   }));
   sw.onclick = () => { S.on = !S.on; sw.setAttribute("aria-checked", S.on); ceil.el.classList.toggle("off", !S.on); ceil.el.inert = !S.on; changed(); };
   const ceil = makeSlider($("#gd-ceil"), { label: "سقف الصوت", min: -40, max: 0, rest: -12, step: 1, signed: true, unit: "ديسيبل", send: (v) => { S.ceil = v; changed(); } });
@@ -219,7 +242,7 @@ $$(".switch").forEach((b) => {
   const open = () => near(box, () => {
     if (!wide.matches || $("iframe", box)) return;
     const f = h("iframe");
-    f.title = "نافذة نبرة للتجربة"; f.src = "app/index.html?v=12";
+    f.title = "نافذة نبرة للتجربة"; f.src = "app/index.html?v=13";
     f.onload = () => {
       setTimeout(() => { box.classList.add("live"); setTimeout(() => $("img", box).setAttribute("aria-hidden", "true"), 900); }, 500);
       /* one lamp: the page keeps following the pointer while it is over the frame */
