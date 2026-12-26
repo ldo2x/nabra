@@ -10,7 +10,7 @@ const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 let ctx = null;
 const audio = () => { ctx ??= new AC(); if (ctx.state === "suspended") ctx.resume(); return ctx; };
 const clips = {};
-const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3?v=13`)
+const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3?v=16`)
   .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
   .then((b) => new OAC(1, 1, 48000).decodeAudioData(b))
   .catch((e) => { delete clips[n]; throw e; }));
