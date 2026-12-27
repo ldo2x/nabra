@@ -10,7 +10,7 @@ const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 let ctx = null;
 const audio = () => { ctx ??= new AC(); if (ctx.state === "suspended") ctx.resume(); return ctx; };
 const clips = {};
-const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3?v=16`)
+const load = (n) => (clips[n] ??= fetch(`sounds/${n}.mp3?v=17`)
   .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
   .then((b) => new OAC(1, 1, 48000).decodeAudioData(b))
   .catch((e) => { delete clips[n]; throw e; }));
@@ -40,58 +40,87 @@ function bars(c, n, d, ht, color, at) {
   c.fill();
 }
 
-/* ---------- before and after ----------
-   Two takes of one recording run on one clock; the switch only crossfades them. */
-const ab = { which: "before", used: false, on: false, off: 0, level: () => 0 };
-{
-  const box = $("#ab"), cv = $("#ab-wave"), msg = $("#ab-msg"), mix = spring(0);
-  let buf = null, src = null, gain = null, t0 = 0, dur = 1, pk = null, drawn = "";
-  const pos = () => (ab.on ? (ctx.currentTime - t0) % dur : ab.off);
-  const ready = () => Promise.all([load("before"), load("after")]).then((b) => { buf ??= b; dur = Math.min(b[0].duration, b[1].duration); });
-  const stopSrc = () => { src?.forEach((s) => s.stop()); src = null; };
-  function start(at) {
-    stopSrc();
+/* ---------- several takes of one recording ----------
+   They run on one clock, so changing the take only crossfades and never loses the place. */
+function deck(box, names, cv, msg) {
+  const d = { on: false, at: 0, buf: null, level: () => 0 }, btn = $(".play", box);
+  let src = null, gain = null, t0 = 0, off = 0, dur = 1;
+  const stop = () => { src?.forEach((s) => s.stop()); src = null; };
+  d.pos = () => (d.on ? (ctx.currentTime - t0) % dur : off) / dur;
+  d.ready = () => Promise.all(names.map(load)).then((b) => { d.buf ??= b; dur = Math.min(...b.map((x) => x.duration)); });
+  function start() {
+    stop();
     const c = audio();
     if (!gain) {
       const an = c.createAnalyser(); an.fftSize = 1024; an.connect(c.destination);
-      ab.level = ear(an);
-      gain = [0, 1].map(() => { const g = c.createGain(); g.connect(an); return g; });
+      d.level = ear(an);
+      gain = names.map(() => { const g = c.createGain(); g.connect(an); return g; });
     }
-    gain.forEach((g, i) => { g.gain.cancelScheduledValues(0); g.gain.value = +(i === (ab.which === "after" ? 1 : 0)) * 0.85; });
-    src = buf.map((b, i) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopEnd = dur; s.connect(gain[i]); s.start(0, at); return s; });
-    t0 = c.currentTime - at;
+    gain.forEach((g, i) => { g.gain.cancelScheduledValues(0); g.gain.value = i === d.at ? 0.85 : 0; });
+    src = d.buf.map((b, i) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.loopEnd = dur; s.connect(gain[i]); s.start(0, off); return s; });
+    t0 = c.currentTime - off;
   }
-  ab.play = async (on) => {
-    if (on === ab.on) return;
+  d.play = async (on) => {
+    if (on === d.on) return;
     if (on) {
       audio();
-      try { await ready(); } catch { msg.textContent = "ما تحمّل التسجيل. تأكد من النت وجرّب مرة ثانية."; return; }
-      if (ab.on) return;
-      guard.stop(); ab.used = true; start(ab.off); ab.on = true;
-    } else { ab.off = pos(); ab.on = false; stopSrc(); }
+      try { await d.ready(); } catch { msg.textContent = "ما تحمّل التسجيل. تأكد من النت وجرّب مرة ثانية."; return; }
+      if (d.on) return;
+      hush(d); start(); d.on = true;
+    } else { off = d.pos() * dur; d.on = false; stop(); }
     box.classList.toggle("on", on);
-    $("#ab-play").setAttribute("aria-label", on ? "أوقف" : "شغّل");
+    btn.setAttribute("aria-label", on ? "أوقف" : "شغّل");
   };
-  const seek = (f) => { ab.off = clamp(f, 0, 0.999) * dur; if (ab.on) start(ab.off); };
-  $("#ab-play").onclick = () => ab.play(!ab.on);
-  const at = (e) => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width); };
+  d.pick = (i) => { d.at = i; gain?.forEach((g, k) => g.gain.setTargetAtTime(k === i ? 0.85 : 0, ctx.currentTime, 0.02)); };
+  const seek = (f) => { off = clamp(f, 0, 0.999) * dur; if (d.on) start(); };
+  btn.onclick = () => d.play(!d.on);
+  const to = (e) => { const r = cv.getBoundingClientRect(); seek((e.clientX - r.left) / r.width); };
   let drag = false;
-  cv.addEventListener("pointerdown", (e) => { if (e.button || !buf) return; cv.setPointerCapture(e.pointerId); drag = true; at(e); });
-  cv.addEventListener("pointermove", (e) => drag && at(e));
+  cv.addEventListener("pointerdown", (e) => { if (e.button || !d.buf) return; cv.setPointerCapture(e.pointerId); drag = true; to(e); });
+  cv.addEventListener("pointermove", (e) => drag && to(e));
   ["pointerup", "pointercancel"].forEach((t) => cv.addEventListener(t, () => (drag = false)));
   cv.addEventListener("keydown", (e) => {
-    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (d) seek((((pos() + d) % dur) + dur) % dur / dur); else if (e.key === " ") ab.play(!ab.on); else return;
+    const s = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (s) seek((d.pos() + s / dur + 1) % 1); else if (e.key === " ") d.play(!d.on); else return;
     e.preventDefault();
   });
+  /* the wave: one take turns into the other */
+  const mix = names.map(() => spring(0)); let pk = null, drawn = "", first = true;
+  d.draw = (dt) => {
+    mix.forEach((m, i) => { m.to = +(i === d.at); if (first) m.x = m.to; step(m, dt, 1.3); });
+    first = false;
+    const n = count(cv), p = d.pos(), key = [n, p.toFixed(4), ...mix.map((m) => m.x.toFixed(3)), !!d.buf].join();
+    if (key === drawn) return;
+    drawn = key;
+    const { c, w, ht, d: px } = fit(cv);
+    c.clearRect(0, 0, w, ht);
+    if (!d.buf) return bars(c, n, px, ht, "rgba(143,158,168,.35)", () => 0);
+    if (pk?.[0].length !== n) pk = d.buf.map((b) => peaks(b.getChannelData(0), n));
+    const y = (i) => Math.max(0, pk.reduce((v, q, k) => v + q[i] * mix[k].x, 0));
+    bars(c, n, px, ht, "rgba(143,158,168,.5)", y);
+    c.save(); c.beginPath(); c.rect(0, 0, p * w, ht); c.clip(); bars(c, n, px, ht, "#F3F5F6", y); c.restore();
+    c.fillStyle = "#fff"; c.fillRect(clamp(p * w - px, 0, w - 2 * px), 0, 2 * px, ht);
+    cv.setAttribute("aria-valuenow", Math.round(p * 100));
+  };
+  return d;
+}
+/* one sound at a time */
+const hush = (but) => { [ab, cp].forEach((d) => d !== but && d.play(false)); guard.stop(); };
+
+/* ---------- before and after ---------- */
+const ab = deck($("#ab"), ["before", "after"], $("#ab-wave"), $("#ab-msg"));
+ab.used = false;
+{
+  const box = $("#ab"), play = ab.play;
+  ab.play = (on) => { if (on) ab.used = true; return play(on); };
+  $(".play", box).onclick = () => ab.play(!ab.on);
 
   /* the switch: the ink moves and leans to the pointer, as in the window */
   const seg = $("#ab-seg"), btns = $$("button", seg), ink = h("i", "ink"), X = spring(0), lean = spring(0);
   seg.append(ink);
   const pick = (v) => {
-    ab.which = v; ab.used = true; mix.to = v === "after" ? 1 : 0;
+    ab.used = true; ab.pick(+(v === "after"));
     btns.forEach((b) => { const me = b.dataset.v === v; b.setAttribute("aria-checked", me); b.tabIndex = me ? 0 : -1; });
-    gain?.forEach((g, i) => g.gain.setTargetAtTime(i === mix.to ? 0.85 : 0, ctx.currentTime, 0.02));
   };
   btns.forEach((b, i) => {
     b.onclick = () => pick(b.dataset.v);
@@ -106,28 +135,34 @@ const ab = { which: "before", used: false, on: false, off: 0, level: () => 0 };
   };
   let placed = false;
   tick((dt) => {
-    const b = btns[mix.to];
+    const b = btns[ab.at];
     X.to = b.offsetLeft; if (!placed || refit) { X.x = X.to; placed = true; }
-    step(X, dt); step(lean, dt); step(mix, dt, 1.3);
+    step(X, dt); step(lean, dt);
     ink.style.width = (b.offsetWidth + Math.abs(lean.x)).toFixed(1) + "px";
     ink.style.transform = `translateX(${(X.x + Math.min(0, lean.x)).toFixed(1)}px)`;
-
-    const n = count(cv), key = [n, pos().toFixed(2), mix.x.toFixed(3), !!buf].join();
-    if (key === drawn) return;
-    drawn = key;
-    const { c, w, ht, d } = fit(cv);
-    c.clearRect(0, 0, w, ht);
-    if (!buf) return bars(c, n, d, ht, "rgba(143,158,168,.35)", () => 0);
-    if (pk?.[0].length !== n) pk = buf.map((b) => peaks(b.getChannelData(0), n));
-    const y = (i) => pk[0][i] + (pk[1][i] - pk[0][i]) * clamp(mix.x, 0, 1), p = pos() / dur;   /* one wave turns into the other */
-    bars(c, n, d, ht, "rgba(143,158,168,.5)", y);
-    c.save(); c.beginPath(); c.rect(0, 0, p * w, ht); c.clip(); bars(c, n, d, ht, "#F3F5F6", y); c.restore();
-    c.fillStyle = "#fff"; c.fillRect(clamp(p * w - d, 0, w - 2 * d), 0, 2 * d, ht);
-    cv.setAttribute("aria-valuenow", Math.round(p * 100));
+    ab.draw(dt);
   });
-  ready().catch(() => {});
+  ab.ready().catch(() => {});
   /* it loops, so it stops when its button is off the screen */
   new IntersectionObserver(([e]) => { if (!e.isIntersecting) { ab.play(false); if (ab.used) { pick("after"); } } }).observe(box);
+}
+
+/* ---------- Nabra beside the others ---------- */
+const cp = deck($("#vs"), ["cmp-raw", "cmp-nabra", "cmp-rnnoise", "cmp-deepfilter"], $("#vs-wave"), $("#vs-msg"));
+{
+  const box = $("#vs"), rows = $$("[role=radio]", box);
+  const pick = (i) => { cp.pick(i); rows.forEach((r, k) => { r.setAttribute("aria-checked", k === i); r.tabIndex = k === i ? 0 : -1; }); };
+  rows.forEach((r, i) => {
+    r.onclick = () => pick(i);
+    r.onkeydown = (e) => {
+      const s = { ArrowDown: 1, ArrowLeft: 1, ArrowUp: -1, ArrowRight: -1 }[e.key];
+      if (s) { e.preventDefault(); const k = (i + s + rows.length) % rows.length; pick(k); rows[k].focus(); }
+    };
+  });
+  pick(0);
+  tick(cp.draw);
+  near(box, () => cp.ready().catch(() => {}));
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) cp.play(false); }).observe(box);
 }
 
 /* ---------- hearing guard ----------
@@ -197,7 +232,7 @@ const guard = { hit: 0, stop() {} };
   guard.stop = () => { if (play) { play.s.onended = null; play.s.stop(); play = null; guard.hit = 0; dirty = true; } };
   btns.forEach((b) => (b.onclick = async () => {
     const c = audio();
-    ab.play(false); guard.stop();
+    hush();
     if (!(await choose(b.dataset.clip))) return;
     guard.stop();
     const an = c.createAnalyser(), g = c.createGain();
@@ -289,11 +324,11 @@ sheet.addEventListener("webglcontextrestored", makeSky);
 let frameNo = 0;
 tick((dt) => {
   t += dt;
-  const heard = ab.on ? ab.level() : 0, breath = 0.1 + 0.08 * Math.sin(t * 1.3);
+  const heard = ab.on ? ab.level() : cp.on ? cp.level() : 0, breath = 0.1 + 0.08 * Math.sin(t * 1.3);
   lvl.to = clamp(heard * 1.6, 0, 1) || (still ? 0 : breath);
   step(lvl, dt, lvl.to > lvl.x ? 0.4 : 1.2);
   voiceLevel = clamp(lvl.x, 0, 1);
-  calm.to = guard.hit ? 0.92 - guard.hit * 0.8 : performance.now() < quietAt ? 0.04 : ab.used && ab.which === "before" ? 0.12 : 0.94;
+  calm.to = guard.hit ? 0.92 - guard.hit * 0.8 : performance.now() < quietAt ? 0.04 : ab.used && ab.at === 0 ? 0.12 : 0.94;
   step(calm, dt, guard.hit ? 0.5 : 1.9);
   dim.to = 1 - 0.7 * clamp(scrollY / (innerHeight * 0.85), 0, 1);
   step(dim, dt);
@@ -321,7 +356,7 @@ requestAnimationFrame(function loop(now) {
 });
 addEventListener("resize", () => { refit = true; sky?.size(innerWidth, innerHeight); });
 document.fonts.ready.then(() => (refit = true));
-document.addEventListener("visibilitychange", () => { if (document.hidden) { ab.play(false); guard.stop(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) hush(); });
 const scrolled = () => root.classList.toggle("scrolled", scrollY > innerHeight * 0.6);
 addEventListener("scroll", scrolled, { passive: true }); scrolled();
 
