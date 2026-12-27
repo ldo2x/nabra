@@ -40,3 +40,15 @@ https://github.com/ldo2x/nabra/releases/latest
 ## الحذف
 
 من إعدادات ويندوز، التطبيقات، اختر «نبرة» واحذفها. إعداداتك تبقى في `%APPDATA%\Nabra`، تقدر تحذفها يدويًا.
+
+## الشكر
+
+عزل الضجة في نبرة مبني على مشروعين مفتوحين:
+
+- [DPDFNet](https://github.com/ceva-ip/DPDFNet) (Apache 2.0)
+- [DeepFilterNet](https://github.com/Rikorose/DeepFilterNet) (MIT / Apache 2.0)
+
+وترقية المايك نموذج صغير درّبناه لنبرة على تسجيلات مفتوحة عدّلناها للتدريب، برخصة [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- [VCTK Corpus 0.92, J. Yamagishi, C. Veaux, K. MacDonald, University of Edinburgh](https://doi.org/10.7488/ds/2645)
+- [ClArTTS, A. Kulkarni, A. Kulkarni, S. Shatnawi, H. Aldarmaki, MBZUAI](https://huggingface.co/datasets/MBZUAI/ClArTTS)
